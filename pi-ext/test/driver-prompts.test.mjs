@@ -54,6 +54,10 @@ test("C1: manager-specific commands occur only in the manager-resolution block",
     ];
 
     for (const line of outside) {
+      // Identity-binding prose (AGENT_PANE=<stream>) explains how the herdr
+      // wrapper binds the stream identity; the renewal prose names the
+      // hc re-check. Neither is a prompt step.
+      if (/AGENT_PANE=<stream>|re-check `hc ls --json`/.test(line)) continue;
       assert.doesNotMatch(
         line,
         MANAGER_COMMAND,
@@ -64,32 +68,36 @@ test("C1: manager-specific commands occur only in the manager-resolution block",
 });
 
 /**
- * claim: driver-prompts-SC-1/1/test_hc_worker_identity_at_spawn
- * claim text: the hc start/reuse operation binds the mailbox identity at
- *   spawn (--name <pane-name>, AGENT_PANE=<pane-name> and
- *   MAILBOX_DIR=<mailbox-store>), so agent_request to the pane name reaches
- *   a bound session
- * scenario: Scenario: hc worker binds mailbox identity at a literal spawn —
- *   Given the hc rows of the manager-resolution table Then the start/reuse
- *   cell spawns with --name <pane-name> and env AGENT_PANE=<pane-name>
- *   MAILBOX_DIR=<mailbox-store> pi And the address-map cell resolves
- *   <pane-name> as the mailbox identity
+ * claim: driver-prompts-SC-1/1/test_worker_identity_bound_to_stream_at_spawn
+ * claim text: the start/reuse operation binds the mailbox identity at spawn
+ *   to the stream name for both managers — hc via `--name <stream>` and
+ *   `env AGENT_PANE=<stream> MAILBOX_DIR=<mailbox-store>`, herdr via the
+ *   `herdr-plan-agent <stream>` wrapper passing `--env AGENT_PANE=<stream>`
+ *   on `herdr tab create` — so agent_request addressed to the stream name
+ *   reaches a bound session (identity precedence: AGENT_PANE over the
+ *   manager's native id)
+ * scenario: Scenario: worker binds the mailbox identity to the stream at a
+ *   literal spawn — Given the manager-resolution table of plan-kick.md Then
+ *   the start/reuse row binds AGENT_PANE=<stream> in both manager columns
+ *   And the address-map row resolves the pane address from the stream name
  */
-test("C2: the hc worker gets its mailbox identity at spawn", () => {
+test("C2: the worker gets its mailbox identity from the stream at spawn", () => {
   const block = resolutionBlock("plan-kick.md");
   const startRow = block.find((line) => line.startsWith("| start/reuse worker |"));
-  assert.ok(startRow, "plan-kick.md has an hc start/reuse row");
+  assert.ok(startRow, "plan-kick.md has a start/reuse row");
   const hcStart = startRow.split("|")[2]?.trim() ?? "";
   assert.match(hcStart, /\bhc run\b/);
-  assert.match(hcStart, /--name <pane-name>/);
-  assert.match(hcStart, /env AGENT_PANE=<pane-name> MAILBOX_DIR=<mailbox-store> pi/);
+  assert.match(hcStart, /--name <stream>/);
+  assert.match(hcStart, /env AGENT_PANE=<stream> MAILBOX_DIR=<mailbox-store>/);
+  const herdrStart = startRow.split("|")[3]?.trim() ?? "";
+  assert.match(herdrStart, /herdr-plan-agent <stream>/);
+  assert.match(herdrStart, /--env AGENT_PANE=<stream>/);
 
   const addressRow = block.find((line) => line.startsWith("| address map"));
   assert.ok(addressRow, "plan-kick.md has an address-map row");
-  const hcAddress = addressRow.split("|")[2]?.trim() ?? "";
-  assert.match(hcAddress, /\bhc ls --json\b/);
-  assert.match(hcAddress, /<pane-name>/);
-  assert.match(hcAddress, /mailbox identity/);
+  assert.match(addressRow, /\bhc ls --json\b/);
+  assert.match(addressRow, /herdr agent get <stream>/);
+  assert.match(addressRow, /mailbox identity is the stream itself via AGENT_PANE/);
 });
 
 /**
@@ -162,8 +170,8 @@ test("C5: plan-kick renders the task directive; plan-drive renders directives", 
   const kick = readPrompt("plan-kick.md");
   const hint = kick.split("\n").find((l) => l.startsWith("argument-hint:")) ?? "";
   assert.doesNotMatch(hint, /issue-ref/);
-  assert.match(hint, /<agent-name> <task-directive\.\.\.>/);
-  assert.match(kick, /agent \$1, task: \$\{@:2\}/);
+  assert.match(hint, /<stream> <task-directive\.\.\.>/);
+  assert.match(kick, /stream \$1, task: \$\{@:2\}/);
   assert.doesNotMatch(kick, /issue \$2/);
 
   const drive = readPrompt("plan-drive.md");
@@ -191,8 +199,119 @@ test("C6: plan-kick renders the --model flag into the start/reuse op", () => {
   const startRow = block.find((l) => l.startsWith("| start/reuse worker"));
   assert.ok(startRow, "plan-kick.md has a start/reuse row");
   assert.match(startRow, /pi \[--model <spec>\]/);
-  assert.match(startRow, /herdr-plan-agent <name> \[--model <spec>\]/);
+  assert.match(startRow, /herdr-plan-agent <stream>/);
+  assert.match(startRow, /\[--model <spec>\]/);
   assert.match(kick, /pinned at spawn/);
   assert.match(kick, /reused the flag is ignored/);
   assert.match(kick, /Strip the flag and its value from the invocation\narguments/);
+});
+
+/**
+ * claim: 104-SC-1/104-EXT-9/test_plan_kick_stream_binding_and_create_if_absent
+ * claim text: plan-kick takes $1 as the stream handle, resolves the worktree
+ *   at ../<repo>-wt/<stream> via git worktree list, creates it
+ *   create-if-absent via the worktree-management create command, and never
+ *   spawns the worker outside the worktree root; plan-drive never creates a
+ *   worktree and reports NEEDS_INPUT when the stream worktree is missing
+ * scenario: Scenario: plan-kick stream binding row — Given the plan-kick and
+ *   plan-drive prompt files When the binding text is inspected Then $1 is
+ *   the stream, the worktree path is resolved/created create-if-absent, and
+ *   plan-drive requires the worktree to already exist
+ */
+test("104: plan-kick binds by stream with create-if-absent worktree; plan-drive never creates one", () => {
+  const kick = readPrompt("plan-kick.md");
+  assert.match(kick, /\$1` names the stream/);
+  assert.match(kick, /\.\.\/<repo>-wt\/<stream>/);
+  assert.match(kick, /`git worktree list`/);
+  assert.match(kick, /create it with the worktree-management skill's `create` command/);
+  assert.match(kick, /cwd = the worktree root/);
+
+  const drive = readPrompt("plan-drive.md");
+  assert.match(drive, /plan-drive never creates a worktree/);
+  assert.match(
+    drive,
+    /report NEEDS_INPUT naming it and stop/,
+    "missing stream worktree is surfaced as NEEDS_INPUT"
+  );
+});
+
+/**
+ * claim: 104-EXT-2/test_renew_row_retires_and_restarts_pinned
+ * claim text: plan-drive's --renew retires the stream's pane via the
+ *   retire-pane op, starts a fresh worker with cwd = the worktree root,
+ *   identity bound at spawn (AGENT_PANE=<stream>), and --model <spec> passed
+ *   verbatim so the fresh spawn is pinned; the pane address is re-resolved
+ *   and the mailbox identity stays the stream name
+ * scenario: Scenario: --renew with model pin — Given the renewal section of
+ *   plan-drive.md When the section text is inspected Then it retires the
+ *   pane via the retire-pane op And starts the fresh worker pinned to
+ *   --model under AGENT_PANE=<stream> And re-resolves the pane address
+ */
+test("104-EXT-2: --renew retires the pane and restarts pinned to --model", () => {
+  const drive = readPrompt("plan-drive.md");
+  const section = drive.split(/^## /m).find((s) => s.startsWith("Renewal"));
+  assert.ok(section, "plan-drive.md carries a Renewal section");
+  assert.match(section, /retire-pane op/);
+  assert.match(section, /AGENT_PANE=<stream>/);
+  assert.match(section, /--model <spec>` verbatim so the fresh spawn is pinned/);
+  assert.match(section, /Re-resolve the pane address via the name-list op/);
+  assert.match(section, /The mailbox identity is still the stream name itself/);
+});
+
+/**
+ * claim: 104-EXT-3/test_model_without_renew_is_ignored_and_reported
+ * claim text: --model is honored only together with --renew (the model is
+ *   pinned at spawn); --model without --renew is ignored and reported to the
+ *   operator before the drive continues with the pane's existing model
+ * scenario: Scenario: --model without --renew — Given the flag rules of
+ *   plan-drive.md When the text is inspected Then the ignored-without-renew
+ *   rule is stated with the operator report
+ */
+test("104-EXT-3: --model without --renew is ignored and reported", () => {
+  const drive = readPrompt("plan-drive.md");
+  assert.match(
+    drive,
+    /`--model` is honored only together with `--renew` \(the model is pinned at\nspawn\)/
+  );
+  assert.match(
+    drive,
+    /`--model` without `--renew` is ignored — report that to the\noperator before continuing the drive with the pane's existing model/
+  );
+});
+
+/**
+ * claim: 104-EXT-4/104-EXT-5/test_resume_reconciliation_and_residue_check
+ * claim text: a resumed/fresh drive session rebinds first (agent_rebind,
+ *   escalate on failure), reconciles via agent_list against the plan and the
+ *   ledger, re-waits live requests instead of re-dispatching them, and runs
+ *   the residue check (git status --porcelain + diff against HEAD on the
+ *   stream worktree) before any fresh dispatch; crash residue is surfaced to
+ *   the operator and the drive stops for that agent
+ * scenario: Scenario: resume reconciliation section — Given the interrupted
+ *   batches section of plan-drive.md When the section text is inspected Then
+ *   rebind, reconcile, re-wait-over-re-dispatch, and the residue check all
+ *   appear in order before fresh dispatch
+ */
+test("104-EXT-4/5: resume reconciles, re-waits, and checks residue before dispatch", () => {
+  const drive = readPrompt("plan-drive.md");
+  const section = drive
+    .split(/^## /m)
+    .find((s) => s.startsWith("Interrupted batches"));
+  assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
+  assert.match(section, /Call `agent_rebind` for this pane before anything else/);
+  assert.match(section, /If the rebind\n   fails, stop and escalate/);
+  assert.match(section, /`agent_list` shows every pending request/);
+  assert.match(section, /Reconcile it against the plan's unit list and your\n   ledger/);
+  assert.match(section, /Requests still pending with no reply are\n   re-waited, not re-dispatched — re-dispatching would run the unit twice/);
+  assert.match(section, /run the residue check on each\n   agent's stream worktree/);
+  assert.match(section, /`git status\n   --porcelain`/);
+  assert.match(
+    section,
+    /Surface the residue to the\s+operator with the affected unit\(s\) and STOP the drive for that agent/,
+    "crash residue is surfaced and the drive stops for the operator"
+  );
+  assert.match(section, /Never dispatch a frontier unit on top of unexplained\n   residue/);
+  const residuePos = section.search(/residue check/);
+  const freshPos = section.search(/are dispatched fresh/);
+  assert.ok(residuePos !== -1 && freshPos > residuePos, "residue check precedes fresh dispatch");
 });
