@@ -1,22 +1,31 @@
 ---
 description: Kick off a plan agent via the terminal manager and have it construct a plan from the operator's task directive
-argument-hint: "<agent-name> <task-directive...> [--model <provider>/<model>[:<thinking>]]"
+argument-hint: "<stream> <task-directive...> [--model <provider>/<model>[:<thinking>]]"
 ---
 
-The plan is always built from the project root: the cwd of the session
-invoking this prompt is the project root and must be the agent pane's cwd.
+The plan is always built inside the stream worktree. The cwd of the session
+invoking this prompt is the main checkout — it hosts no plans and stays the
+review/merge surface. `$1` names the stream: resolve its worktree at
+`../<repo>-wt/<stream>` via `git worktree list`; if no listed worktree has
+that path, create it with the worktree-management skill's `create` command
+(`git worktree add ../<repo>-wt/<stream> -b <type>/<stream-slug>` from the
+default branch — run from this main checkout). Record the workspace path and
+branch in the report. The worker is spawned with cwd = the worktree root,
+and every step below that says "project root" means that worktree root.
 
-`$1` is the agent name. The worker's mailbox identity is bound at spawn:
-for `hc` it is the `--name <pane-name>` value (the agent name itself, which
-must fit the manager's `--name` charset); for `herdr` it is the pane id.
-Resolve that identity and the pane address once (step 2) and use the
-identity as the `worker` for `agent_request` and when handing off to
-/plan-drive. If `$1` does not fit the manager's `--name` charset, report
-NEEDS_INPUT — never mangle the name.
+`$1` is the stream name. The worker's mailbox identity is bound at spawn via
+`AGENT_PANE=<stream>` for both managers (identity precedence:
+AGENT_PANE over the manager's native id). For `hc` this is also the
+`--name <pane-name>` value (the stream name, which must fit the manager's
+`--name` charset); for `herdr` the wrapper binds it as `--env
+AGENT_PANE=<stream>` on `herdr tab create`. Resolve the pane address once
+(step 3) and use the stream name as the `worker` for `agent_request` and
+when handing off to /plan-drive. If `$1` does not fit the manager's
+`--name` charset, report NEEDS_INPUT — never mangle the name.
 
-Kick off and plan: agent $1, task: ${@:2}.
+Kick off and plan: stream $1, task: ${@:2}.
 
-The task directive — everything after the agent name — is the agent's work
+The task directive — everything after the stream name — is the agent's work
 order, not necessarily an issue reference. It may name an issue (then that
 issue is what the agent loads) or be a free-form instruction in its own
 right ("fix the review findings of PR 95"); in that case the directive
@@ -51,8 +60,8 @@ manager commands:
 
 | Neutral op | hc binding | herdr binding |
 |---|---|---|
-| start/reuse worker | `hc run --bg --cwd <project-root> --name <pane-name> env AGENT_PANE=<pane-name> MAILBOX_DIR=<mailbox-store> pi [--model <spec>]` (start; reuse when `hc ls --json` already shows that name) | `herdr-plan-agent <name> [--model <spec>]` wrapper (starts or reuses the existing agent); the wrapper must be on PATH — the pi install does not put package `bin` entries there (see README Installation section); if not found, report NEEDS_INPUT saying so |
-| address map (agent name → mailbox identity + pane address) | `hc ls --json` → the terminal whose name is `<pane-name>`; that name is the mailbox identity, its id (e.g. `t12`) is the pane address | `herdr agent get <name>` → its `pane_id` is both the mailbox identity and the pane address |
+| start/reuse worker | `hc run --bg --cwd <worktree-root> --name <stream> env AGENT_PANE=<stream> MAILBOX_DIR=<mailbox-store> pi [--model <spec>]` (start; reuse when `hc ls --json` already shows that name) | `herdr-plan-agent <stream> --cwd <worktree-root> [--model <spec>]` wrapper (starts or reuses the existing agent; the wrapper passes `--env AGENT_PANE=<stream>` on `herdr tab create` so the spawned agent binds the mailbox identity to the stream); the wrapper must be on PATH — the pi install does not put package `bin` entries there (see README Installation section); if not found, report NEEDS_INPUT saying so |
+| address map (stream → pane address) | `hc ls --json` → the terminal whose name is `<stream>`; its id (e.g. `t12`) is the pane address | `herdr agent get <stream>` → its `pane_id` is the pane address (the mailbox identity is the stream itself via AGENT_PANE) |
 | deliver message | `hc send <pane-name> "<text>"` (non-blocking paste + enter; accepts a terminal address or a name) | `herdr agent prompt <name> -- "<text>"` (delivery only — never pass `--wait`, never use it as a wait) |
 | read pane tail | `hc read <pane-name>` | `herdr agent read <name> --source recent --lines N` |
 
@@ -66,11 +75,15 @@ Wait is not a manager operation: the only wait anywhere in this prompt is
 
 ## Steps
 
-1. **Start (or reuse) the worker** — spawn it idle via the start/reuse op;
-   do NOT submit the kickoff prompt through the start operation. The op's
-   manager-specific form and preconditions live in the resolution table
-   above. No prompt argument: the worker runs in this session's cwd = the
-   project root.
+1. **Resolve or create the stream workspace, then start (or reuse) the
+   worker** — resolve `../<repo>-wt/<stream>` in `git worktree list` from
+   the invoking session's cwd (the main checkout) and create it via the
+   worktree-management skill's `create` command when absent, as stated in
+   the header. Then spawn the worker idle via the start/reuse op with cwd =
+   the worktree root; do NOT submit the kickoff prompt through the start
+   operation. The op's manager-specific form and preconditions live in the
+   resolution table above. No prompt argument: the worker runs in the
+   worktree root, where the plan and its `.todo/` live.
 
    Build the kickoff message inline: it must quote the operator's task
    directive verbatim as the agent's work order (if the directive names an
@@ -90,12 +103,13 @@ Wait is not a manager operation: the only wait anywhere in this prompt is
 2. **Resolve the worker identity and pane address, then dispatch the kickoff
    as a correlated request and block on its outcome:**
 
-   - Use the address-map op for agent `$1`. The mailbox identity — the value
-     the extension bound the agent's session under — is the pane name for
-     `hc` and the pane id for `herdr`; the pane address is the terminal
-     address used by deliver/read. If the agent has no entry (not started),
-     report the failure and stop.
-   - `agent_request` with worker set to the resolved **mailbox identity** and
+   - The mailbox identity is the stream name itself (bound via
+     `AGENT_PANE=<stream>` at spawn). Use the address-map op for stream
+     `$1` to get the pane address — the terminal/pane address used by
+     deliver/read. If the agent has no entry (not started), report the
+     failure and stop.
+   - `agent_request` with worker set to the stream name (the mailbox
+     identity) and
      the kickoff message → returns a `requestId`. If the request fails
      (worker unreachable), report the failure and stop.
 
@@ -127,8 +141,9 @@ Wait is not a manager operation: the only wait anywhere in this prompt is
 
 3. **Gate on the reply's status:**
 
-   - `DONE` → report back to the operator: agent name, task (issue reference
-     or directive), plan path, number of units (parse them from the report).
+   - `DONE` → report back to the operator: stream and workspace path (with
+     branch), task (issue reference or directive), plan path, number of
+     units (parse them from the report).
      A small task the directive already authorized is reported the same way,
      as `solved directly`.
    - `NEEDS_INPUT` → surface the agent's report verbatim and stop. This is
@@ -144,5 +159,5 @@ This prompt ends at plan construction for the larger path, and at the small
 change proposal for the small path — both wait for the operator; only a
 small task the directive already authorized is solved directly. Execution of
 a produced plan is driven by /plan-drive —
-pass it the resolved mailbox identity (not the agent name alone) as its
-argument.
+pass it the stream name as its argument — plan-drive resolves the pane
+address from the stream itself.
