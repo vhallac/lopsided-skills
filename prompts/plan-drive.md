@@ -1,12 +1,13 @@
 ---
 description: Drive one or more plan agents through plan execution — request, wait, gate
-argument-hint: "<agent-mailbox-identity> [-- directives]"
+argument-hint: "<stream> [-- directives]"
 ---
 
-Drive the plan agent(s): $1 is the agent's **mailbox identity** (or mailbox
-identities before `--`) — the pane name for `hc`, the pane id for `herdr`,
-resolved from the agent name by /plan-kick. It is the identity the mailbox
-tools address.
+Drive the plan agent(s): $1 is the **stream handle** (or stream handles
+before `--`) — the same name given to /plan-kick. The agent's mailbox
+identity IS the stream name itself (plan-kick starts the worker with
+`AGENT_PANE=<stream>`), so the stream handle addresses the mailbox tools
+directly for both managers.
 
 The full argument list of this invocation is: $@. Arguments before `--` are
 mailbox identities ($1 is the first); anything after `--` is an operator
@@ -45,9 +46,10 @@ availability and do NOT re-resolve later in the prompt:
 Bind the neutral operations to the resolved manager's commands. Outside this
 block the prompt refers only to the neutral op names — never to concrete
 manager commands. For `hc`, $1 is the pane name and the deliver/read ops
-address it directly. For `herdr`, $1 is the pane id while deliver/read are
-agent-name addressed: resolve the name once per session via the name-list
-op and match the entry whose `pane_id` equals $1.
+address it directly. For `herdr`, deliver/read are agent-name addressed: resolve the name once
+per session via the name-list op and match the entry whose name equals $1
+(the stream); the matched entry is the pane behind the stream. Never match
+on `pane_id` equality with $1 — $1 is a stream handle, not a pane id.
 
 | Neutral op | hc binding | herdr binding |
 |---|---|---|
