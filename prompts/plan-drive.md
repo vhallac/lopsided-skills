@@ -17,7 +17,8 @@ plan unit, surface the conflict to the operator instead of silently
 deviating.
 
 You are the intermediary between the operator and one or more pi agents
-running in terminal-manager panes (each with the semblr extension). Each
+running in terminal-manager panes (each with the agent-mailbox
+extension). Each
 agent is executing a plan from `.todo/` unit by unit.
 
 **Default: drive to completion.** Unless the operator says otherwise, you
