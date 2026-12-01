@@ -229,9 +229,14 @@ fields, one per comment line:
 - `claim text:` — the claim's requirement-level statement as graded in this
   step: observable outcome under stated conditions, no implementation
   vocabulary.
-- `scenario:` — the Gherkin scenario text the test realizes: the `Scenario:`
-  name plus its `Then` outcome, or the full scenario when shorter than the
-  name-plus-Then paraphrase.
+- `scenario:` — the full Gherkin scenario the test realizes: the `Scenario:`
+  name plus its `Given` / `When` / `Then` steps, each continuation line
+  carrying the block's comment prefix. The record is authoritative for the
+  scenario — the reviewer walks these steps against the test body, so a step
+  missing from the record cannot be checked against the test. The
+  name-plus-`Then` paraphrase is the **legacy** form emitted before this rule;
+  a record in that form supports only a partial fidelity check (see the
+  `review-change` method).
 
 Example (Python):
 
@@ -239,7 +244,10 @@ Example (Python):
 # claim: mailbox-svc-BR-2/BVR-2/test_refuses_sixth_open_item  (test-name
 #   component is mandatory — the claim → test link stays grep-verifiable)
 # claim text: at most 5 items may be open at once; the 6th open attempt is refused
-# scenario: Scenario: At most 5 items open — When the 6th open attempt is made Then it is refused
+# scenario: Scenario: At most 5 items open
+#   Given 5 items are already open
+#   When the actor opens one more item
+#   Then the item is refused
 def test_refuses_sixth_open_item():
     ...
 ```
