@@ -26,6 +26,8 @@ After extracting claims (step 1 of the primary review objective), and only in th
 2. Every new claim with no mapped test/scenario becomes a finding of the finding class **insufficient testing**, listing each unmapped `claim-id[/enumeration-id]`.
 3. The absence of a test does not by itself assign an implementation defect; the finding records the coverage gap. How the gap affects the verdict is defined in [Verdict](#verdict).
 
+A mapped test is then walked against the claim's recorded scenario — the claim-test fidelity walk below; a mapping alone does not establish that the test exercises the claim.
+
 **Scope of the record.** The committed claim record contains only claims that reached test code: claim blocks are emitted during implementation for claims that have a test, and a claim without a test has no committed record — it stays in the plan's planning scratchpad and is never committed. Untested claims are review-scope-only: they can be extracted, flagged, and waived during a review, but they leave no durable residue and are a fresh gap in every review that sees them.
 
 **Reconciliation reviews never perform this check.** A reconciliation review keeps its full-suite regression pass — run the accumulated claim suite once per the change under review and report breakage on a mapped claim as a normal finding — but it does not re-derive claim coverage or raise insufficient-testing findings.
@@ -43,6 +45,33 @@ Read the committed claim record — the claim-block comments in the committed te
 When evidence conflicts, surface the conflict explicitly. Do not silently choose the implementation or existing tests as the intended behavior. Prefer explicit acceptance criteria and established external/documented contracts unless the work explicitly changes that contract.
 
 Do not invent findings.
+
+
+## Claim-test fidelity walk
+
+The presence check establishes that a test exists for each new claim; the fidelity walk establishes that the test exercises what the claim says. It runs wherever the presence check runs — the first review on new claims, and later-review re-checks of touched `coverage: review-only` claims. It never runs in reconciliation reviews (the same standing carve-out). It is a read-only evidence step: it never modifies the claim record or the test.
+
+Always attempt the record lookup the presence check performs. When no claim record is locatable, extension 1.a applies — the walk is never silently skipped.
+
+1. **Walk the recorded scenario against the test body.** For each new claim with a mapped test, take the recorded `scenario:` text — the full `Given` / `When` / `Then` steps — and locate each step in the test body: setup vs `Given`, action vs `When`, each `Then` vs an assertion. A step established only indirectly by a shared helper counts as established (extension 1.b); a finding is raised only for a step that is absent.
+2. **Check the falsifying example the claim's shape implies exists.** Per the claim-shape mapping in `behavioral-test-writing`: boundary examples at N-1 / N / N+1 for limits; the second — possibly concurrent — occurrence for a cardinality limit where N = 1; one case per covered failure mode for atomicity or durability claims; at least one discriminating fixture per free input dimension for equivalence or parity claims. A claim tested only on its happy path is a finding.
+3. **Reverse pass (test → claim).** For each significant test added or modified by the changeset — one asserting externally observable behavior, the term the *Tests* section already uses — with no mapped claim, record what behavior it verifies. A test that verifies behavior no claim covers is a finding. Untouched tests keep their existing coverage status.
+
+### Fidelity findings
+
+A fidelity mismatch is a **separate finding** from the presence check's insufficient-testing finding: the claim is mapped, so the coverage blocking rule does not apply. Grade the mismatch by its kind, using the existing severity definitions:
+
+- a wrong outcome — the test asserts a different outcome than the claim's `Then` — **up to Blocking** on its merits;
+- a different decomposition or naming — the steps are exercised, the wording differs — **Minor or below**;
+- an absent step or a missing falsifying case — **Important**, or **Blocking** only when a concrete counterexample is constructed.
+
+The verdict then follows from the findings via the mapping table in [Verdict](#verdict). No new severity class and no new verdict rule are introduced; the coverage blocking rule stays reserved for unmapped claims.
+
+### Fidelity walk extensions
+
+1.a. IF the claim record is missing or unlocatable; THEN fall back to the presence-check behavior (all new claims unmapped) and note the record gap as a finding against the changeset — the claims are unmapped, so the coverage blocking rule applies — never silently skip the check.
+1.b. IF a step is exercised only indirectly (a shared helper establishes the `Given`); THEN count it as established; the finding is only for absent steps.
+1.c. IF the claim record carries only the legacy name-plus-`Then` form (blocks emitted before the full-scenario rule); THEN run the partial check — `Then`-vs-assertion and falsifier only — and raise no `Given` / `When` findings for it.
 
 
 ## Falsification procedure
@@ -96,6 +125,8 @@ For each significant test:
 - verify that its expected result agrees with that requirement;
 - check whether its data accidentally avoids important edge cases;
 - look for missing negative, boundary, interleaving, empty-state, and failure-path cases.
+
+When the changeset carries claim blocks, the claim-test fidelity walk (above) is the procedure that pairs each recorded scenario step with the test's setup, action, and assertions; this checklist remains the fallback for tests the record does not map.
 
 If a test explicitly asserts behavior that contradicts the documented or accepted contract, report the contradiction.
 
