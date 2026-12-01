@@ -1,6 +1,6 @@
 # 010 — The persistent claim record lives in the repository (claim blocks in committed test files)
 
-**Status:** accepted (amended 2026-10-23, amended 2026-10-25)
+**Status:** accepted (amended 2026-10-23, amended 2026-10-25, amended 2026-12-01)
 
 ## Context
 
@@ -24,6 +24,18 @@ repo-scoped claim id, claim text, and Gherkin scenario text). Claims without
 a test are not emitted and are not durable — they are review-scope-only. The
 read-only-at-review and operator-writes-residue rules below are retained
 unchanged; coverage/waiver residue now lives with the test-side comment.
+
+**Amended 2026-12-01 (issue #46):** the claim block's `scenario:` field
+carries the **full Gherkin scenario** — the `Scenario:` name plus its
+`Given` / `When` / `Then` steps — not a name-plus-`Then` paraphrase. The
+record is authoritative for the scenario so a reviewer can walk each recorded
+step against the test body; a paraphrased record omits steps and cannot
+anchor a fidelity check. The name-plus-`Then` form is legacy: a record in
+that form supports only a partial check (`Then`-vs-assertion and the
+shape-implied falsifier). This extends the same record-location question, not
+a supersede — the mapping key, the read-only-at-review rule, and the
+operator-writes-residue rule are unchanged; only the `scenario:` field's
+required content is pinned.
 
 **Original decision (2026-10-23):** the persistent claim record was the
 behavioral-test-writing traceability report, **committed in the repository
@@ -58,3 +70,7 @@ No separate claim-record store is introduced.
   supersede — the mapping key, the read-only-at-review rule, and the
   operator-writes-residue rule carry over. A claim's committed test is its
   record, keyed by the claim id; the report is no longer the durable store.
+- Amended 2026-12-01 (issue #46): the `scenario:` field carries the full
+  Gherkin scenario (`Scenario:` name plus `Given` / `When` / `Then` steps);
+  the name-plus-`Then` paraphrase is legacy and supports only a partial
+  fidelity check.
