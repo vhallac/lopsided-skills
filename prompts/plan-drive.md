@@ -91,16 +91,19 @@ mid-stream:
 3. Start the fresh worker with the start/reuse op (plan-kick's table):
    cwd = the worktree root, identity bound at spawn (`AGENT_PANE=<stream>`),
    and pass `--model <spec>` verbatim so the fresh spawn is pinned to the
-   requested model. On hc, if the name is still live after the kill, the
-   start op reuses it — make sure the pane is actually gone before
-   starting (re-check `hc ls --json`), otherwise the model pin would be
-   silently dropped by a reuse.
+   requested model. If the name is still live after the retire, the
+   start op reuses the existing pane — make sure the pane is actually
+   gone before starting (re-check the name-list op), otherwise the model
+   pin would be silently dropped by a reuse; if the wrapper emits a reuse
+   note, surface it to the operator.
 4. Re-resolve the pane address via the name-list op — the pane behind the
    stream has changed, the old address must not be reused.
 5. The mailbox identity is still the stream name itself: the drive loop,
    dispatch, waits, and gates continue unchanged against the new pane.
-   Report the renewal (old pane retired, fresh pane pinned to `<spec>`) to
-   the operator as part of the first gate report.
+   Report the renewal with the actual pin state to the operator as part of
+   the first gate report: `fresh pane pinned to <spec>` when the spawn was
+   fresh; a reuse note means `--model` was not applied and must be
+   reported as such.
 
 ## Step 0 — bind the issue (once per agent, before driving)
 
