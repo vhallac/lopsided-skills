@@ -202,9 +202,9 @@ from scratchpad scenario to durable claim record.
 A claim block is a contiguous comment block placed **immediately above the
 test's declaration**, written in the test file's line-comment syntax: `#`
 (Python, shell, YAML, Ruby), `//` or `/* */` (C-family, Go, Rust), `--` (SQL,
-Haskell), `<!-- -->` (HTML/XML), `;` (Lisp-family). Multi-line field values
-continue with the same comment prefix. The block carries exactly three
-fields, one per comment line:
+Haskell), `<!-- -->` (HTML/XML), `;` (Lisp-family). The block carries
+exactly three fields; multi-line field values continue with the same
+comment prefix:
 
 - `claim:` — the claim id. Stable, repo-scoped, reorder-stable; it extends
   the element-id format discussed in issue #39 with a test-scoped claim
