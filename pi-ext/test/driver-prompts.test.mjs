@@ -231,11 +231,24 @@ test("104-SC-1: plan-kick binds by stream with create-if-absent worktree", () =>
  */
 test("104-EXT-9: plan-drive never creates a worktree; missing worktree is NEEDS_INPUT", () => {
   const drive = readPrompt("plan-drive.md");
-  assert.match(drive, /plan-drive never creates a worktree/);
+  const renewalIdx = drive.indexOf("## Renewal");
+  assert.ok(renewalIdx > 0, "Renewal section exists");
+  const header = drive.slice(0, renewalIdx);
   assert.match(
-    drive,
+    header,
+    /plan-drive never creates a worktree/,
+    "the rule is stated on the plain drive path (header/Step 0 region), not only in Renewal"
+  );
+  assert.match(
+    header,
     /report NEEDS_INPUT naming it and stop/,
-    "missing stream worktree is surfaced as NEEDS_INPUT"
+    "missing stream worktree is surfaced as NEEDS_INPUT on the plain path"
+  );
+  const renewal = drive.slice(renewalIdx);
+  assert.match(
+    renewal,
+    /stream-worktree rule/,
+    "the Renewal section references the header rule instead of restating it"
   );
 });
 
