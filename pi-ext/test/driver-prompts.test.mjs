@@ -150,7 +150,7 @@ test("C4: plan-drive drives to completion by default", () => {
 
 /**
  * claim: driver-prompts-plan-kick-directive/test_directive_rendered_not_issue_centric
- * claim text: plan-kick treats everything after the agent name as a
+ * claim text: plan-kick treats everything after the stream name as a
  *   free-form task directive and renders it via ${@:2}, so a non-issue
  *   directive (e.g. `/plan-kick pr-95-review fix the review findings of
  *   pr 95`) reaches the agent verbatim; the issue reference is optional
@@ -159,8 +159,8 @@ test("C4: plan-drive drives to completion by default", () => {
  * scenario: Scenario: non-issue directive survives expansion — Given the
  *   invocation `/plan-kick pr-95-review fix the review findings of pr 95`
  *   When the template text is inspected Then the expansion paragraph
- *   references agent $1 followed by the ${@:2} remainder And no line still
- *   addresses the second argument as an issue ref
+ *   references the stream $1 followed by the ${@:2} remainder And no line
+ *   still addresses the second argument as an issue ref
  */
 test("C5: plan-kick renders the task directive; plan-drive renders directives", () => {
   const kick = readPrompt("plan-kick.md");
@@ -203,25 +203,33 @@ test("C6: plan-kick renders the --model flag into the start/reuse op", () => {
 });
 
 /**
- * claim: 104-SC-1/104-EXT-9/test_plan_kick_stream_binding_and_create_if_absent
+ * claim: 104-SC-1/GUAR/test_plan_kick_stream_binding_and_create_if_absent
  * claim text: plan-kick takes $1 as the stream handle, resolves the worktree
  *   at ../<repo>-wt/<stream> via git worktree list, creates it
  *   create-if-absent via the worktree-management create command, and never
- *   spawns the worker outside the worktree root; plan-drive never creates a
- *   worktree and reports NEEDS_INPUT when the stream worktree is missing
- * scenario: Scenario: plan-kick stream binding row — Given the plan-kick and
- *   plan-drive prompt files When the binding text is inspected Then $1 is
- *   the stream, the worktree path is resolved/created create-if-absent, and
- *   plan-drive requires the worktree to already exist
+ *   spawns the worker outside the worktree root
+ * scenario: Scenario: plan-kick stream binding row — Given the plan-kick
+ *   prompt file When the binding text is inspected Then $1 is the stream and
+ *   the worktree path is resolved/created create-if-absent
  */
-test("104: plan-kick binds by stream with create-if-absent worktree; plan-drive never creates one", () => {
+test("104-SC-1: plan-kick binds by stream with create-if-absent worktree", () => {
   const kick = readPrompt("plan-kick.md");
   assert.match(kick, /\$1` names the stream/);
   assert.match(kick, /\.\.\/<repo>-wt\/<stream>/);
   assert.match(kick, /`git worktree list`/);
   assert.match(kick, /create it with the worktree-management skill's `create` command/);
   assert.match(kick, /cwd = the worktree root/);
+});
 
+/**
+ * claim: 104-EXT-9/E1/test_plan_drive_never_creates_a_worktree_reports_needs_input
+ * claim text: plan-drive never creates a worktree and reports NEEDS_INPUT
+ *   naming the stream worktree when it is missing
+ * scenario: Scenario: missing stream worktree — Given the plan-drive prompt
+ *   file When the text is inspected Then plan-drive requires the worktree to
+ *   already exist and surfaces a missing one as NEEDS_INPUT
+ */
+test("104-EXT-9: plan-drive never creates a worktree; missing worktree is NEEDS_INPUT", () => {
   const drive = readPrompt("plan-drive.md");
   assert.match(drive, /plan-drive never creates a worktree/);
   assert.match(
@@ -232,7 +240,7 @@ test("104: plan-kick binds by stream with create-if-absent worktree; plan-drive 
 });
 
 /**
- * claim: 104-EXT-2/test_renew_row_retires_and_restarts_pinned
+ * claim: 104-EXT-2/E2/test_renew_row_retires_and_restarts_pinned
  * claim text: plan-drive's --renew retires the stream's pane via the
  *   retire-pane op, starts a fresh worker with cwd = the worktree root,
  *   identity bound at spawn (AGENT_PANE=<stream>), and --model <spec> passed
@@ -258,7 +266,7 @@ test("104-EXT-2: --renew retires the pane and restarts pinned to --model", () =>
 });
 
 /**
- * claim: 104-EXT-3/test_model_without_renew_is_ignored_and_reported
+ * claim: 104-EXT-3/E3/test_model_without_renew_is_ignored_and_reported
  * claim text: --model is honored only together with --renew (the model is
  *   pinned at spawn); --model without --renew is ignored and reported to the
  *   operator before the drive continues with the pane's existing model
@@ -279,19 +287,15 @@ test("104-EXT-3: --model without --renew is ignored and reported", () => {
 });
 
 /**
- * claim: 104-EXT-4/104-EXT-5/test_resume_reconciliation_and_residue_check
+ * claim: 104-EXT-4/E4/test_resume_reconciles_pending_requests
  * claim text: a resumed/fresh drive session rebinds first (agent_rebind,
  *   escalate on failure), reconciles via agent_list against the plan and the
- *   ledger, re-waits live requests instead of re-dispatching them, and runs
- *   the residue check (git status --porcelain + diff against HEAD on the
- *   stream worktree) before any fresh dispatch; crash residue is surfaced to
- *   the operator and the drive stops for that agent
- * scenario: Scenario: resume reconciliation section — Given the interrupted
- *   batches section of plan-drive.md When the section text is inspected Then
- *   rebind, reconcile, re-wait-over-re-dispatch, and the residue check all
- *   appear in order before fresh dispatch
+ *   ledger, and re-waits live requests instead of re-dispatching them
+ * scenario: Scenario: resume reconciliation — Given the interrupted batches
+ *   section of plan-drive.md When the section text is inspected Then rebind,
+ *   reconcile via agent_list, and re-wait-over-re-dispatch are all present
  */
-test("104-EXT-4/5: resume reconciles, re-waits, and checks residue before dispatch", () => {
+test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-dispatch", () => {
   const drive = readPrompt("plan-drive.md");
   const section = drive
     .split(/^## /m)
@@ -302,6 +306,25 @@ test("104-EXT-4/5: resume reconciles, re-waits, and checks residue before dispat
   assert.match(section, /`agent_list` shows every pending request/);
   assert.match(section, /Reconcile it against the plan's unit list and your\n   ledger/);
   assert.match(section, /Requests still pending with no reply are\n   re-waited, not re-dispatched — re-dispatching would run the unit twice/);
+});
+
+/**
+ * claim: 104-EXT-5/E5/test_residue_check_precedes_fresh_dispatch
+ * claim text: a resumed/fresh drive session runs the residue check (git
+ *   status --porcelain + diff against HEAD on the stream worktree) before
+ *   any fresh dispatch; crash residue is surfaced to the operator and the
+ *   drive stops for that agent
+ * scenario: Scenario: residue check — Given the interrupted batches section
+ *   of plan-drive.md When the section text is inspected Then the residue
+ *   check, the operator surfacing, and the no-dispatch-on-residue rule all
+ *   appear, with the residue check ordered before fresh dispatch
+ */
+test("104-EXT-5: residue check runs before fresh dispatch and stops on residue", () => {
+  const drive = readPrompt("plan-drive.md");
+  const section = drive
+    .split(/^## /m)
+    .find((s) => s.startsWith("Interrupted batches"));
+  assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
   assert.match(section, /run the residue check on each\n   agent's stream worktree/);
   assert.match(section, /`git status\n   --porcelain`/);
   assert.match(
@@ -313,4 +336,32 @@ test("104-EXT-4/5: resume reconciles, re-waits, and checks residue before dispat
   const residuePos = section.search(/residue check/);
   const freshPos = section.search(/are dispatched fresh/);
   assert.ok(residuePos !== -1 && freshPos > residuePos, "residue check precedes fresh dispatch");
+});
+
+/**
+ * claim: 104-SC-2/2/test_plan_drive_resolves_pane_by_stream_name
+ * claim text: for herdr, plan-drive resolves the pane behind the stream via
+ *   the name-list op by matching the entry whose name equals the stream
+ *   ($1); pane_id equality with $1 is never used as the match rule
+ * scenario: Scenario: name-match pane resolution — Given the
+ *   manager-resolution block of plan-drive.md When the herdr addressing
+ *   text is inspected Then the name-equality match rule is stated and
+ *   pane_id equality with $1 is named as never-the-match-rule
+ */
+test("104-SC-2: herdr pane resolution matches by stream name, never by pane_id", () => {
+  const drive = readPrompt("plan-drive.md");
+  const block = drive
+    .split(/^## /m)
+    .find((s) => s.startsWith("Manager resolution"));
+  assert.ok(block, "plan-drive.md carries the manager-resolution block");
+  assert.match(
+    block,
+    /match the entry whose name equals \$1\n\(the stream\)/,
+    "the name-match rule is stated in the resolution block"
+  );
+  assert.match(
+    block,
+    /Never match\non `pane_id` equality with \$1/,
+    "pane_id equality with $1 is named as never the match rule"
+  );
 });
