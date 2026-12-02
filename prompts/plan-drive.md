@@ -219,13 +219,12 @@ consume.
    it succeeds. Do not skip to `agent_list`/`agent_wait` on a failed
    rebind.
 2. `agent_list` shows every pending request with its state and whether a
-   reply is waiting. Reconcile it against the plan's unit list and your
-   ledger.
-3. Re-arm `agent_wait` on any request that already has a reply waiting
-   (consume it, gate on it). Requests still pending with no reply are
-   re-waited, not re-dispatched — re-dispatching would run the unit twice.
-4. Before dispatching anything fresh, run the residue check on each
-   agent's stream worktree (`../<repo>-wt/<stream>`): `git status
+   reply is waiting. Reconcile each request against the plan's unit
+   list, your ledger, and worker liveness: use the name-list op (the
+   manager-resolution table) to determine whether the pane behind the
+   stream is still the worker session that took the request.
+3. Before re-waiting anything, run the residue check on each agent's
+   stream worktree (`../<repo>-wt/<stream>`): `git status
    --porcelain` and a diff of the working tree against `HEAD`. Reconcile
    the residue against `plan.py status` before classifying it. When the
    affected unit carries a DONE completion mark, the residue is a lost
@@ -238,6 +237,18 @@ consume.
    discarded (checkout/discard, then re-dispatch). Keep/discard applies
    only to units with no completion mark. Never dispatch a frontier
    unit on top of unexplained residue.
+4. Re-arm only after the residue check:
+   - Re-wait on any request that already has a reply waiting (consume
+     it, gate on it).
+   - A request still pending with no reply whose worker session was
+     replaced or gone (a fresh worker from `--renew` or a start/reuse):
+     instruct the fresh worker to run `agent_rebind` as worker and then
+     execute the pending request — this is the designed recovery; the
+     request is re-waited, not re-dispatched (re-dispatching would run
+     the unit twice).
+   - When no live worker can be established for the stream, surface the
+     request as operator-gated state alongside the residue check and do
+     not re-dispatch it.
 5. Only units with no live request, no recorded outcome, and no residue on
    the worktree are dispatched fresh (via the dispatch + delivery steps of
    the drive loop).

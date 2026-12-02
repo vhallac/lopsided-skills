@@ -289,11 +289,18 @@ test("104-EXT-3: --model without --renew is ignored and reported", () => {
 /**
  * claim: 104-EXT-4/E4/test_resume_reconciles_pending_requests
  * claim text: a resumed/fresh drive session rebinds first (agent_rebind,
- *   escalate on failure), reconciles via agent_list against the plan and the
- *   ledger, and re-waits live requests instead of re-dispatching them
+ *   escalate on failure), reconciles each pending request via agent_list
+ *   against the plan, the ledger, and worker liveness (name-list op), runs
+ *   the residue check before any re-wait, re-waits live requests instead of
+ *   re-dispatching them, instructs a replaced worker's fresh session to run
+ *   agent_rebind as worker and execute the pending request, and surfaces
+ *   requests with no establishable live worker as operator-gated state
  * scenario: Scenario: resume reconciliation — Given the interrupted batches
  *   section of plan-drive.md When the section text is inspected Then rebind,
- *   reconcile via agent_list, and re-wait-over-re-dispatch are all present
+ *   liveness reconciliation via agent_list and the name-list op, the
+ *   residue-before-re-wait ordering, the rebind-and-execute recovery on a
+ *   replaced worker, the operator-gated fallback, and re-wait-over-re-dispatch
+ *   are all present
  */
 test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-dispatch", () => {
   const drive = readPrompt("plan-drive.md");
@@ -304,8 +311,34 @@ test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-d
   assert.match(section, /Call `agent_rebind` for this pane before anything else/);
   assert.match(section, /If the rebind\n   fails, stop and escalate/);
   assert.match(section, /`agent_list` shows every pending request/);
-  assert.match(section, /Reconcile it against the plan's unit list and your\n   ledger/);
-  assert.match(section, /Requests still pending with no reply are\n   re-waited, not re-dispatched — re-dispatching would run the unit twice/);
+  assert.match(
+    section,
+    /Reconcile each request against the plan's unit\n   list, your ledger, and worker liveness/,
+    "pending requests are reconciled against worker liveness"
+  );
+  assert.match(
+    section,
+    /use the name-list op \(the\n   manager-resolution table\) to determine whether the pane behind the\n   stream is still the worker session that took the request/,
+    "liveness is checked via the name-list op"
+  );
+  const residuePos = section.search(/residue check/);
+  const rearmPos = section.search(/Re-arm only after the residue check/);
+  assert.ok(residuePos !== -1 && rearmPos > residuePos, "residue check precedes any re-wait");
+  assert.match(
+    section,
+    /instruct the fresh worker to run `agent_rebind` as worker and then\n     execute the pending request/,
+    "replaced worker recovery: rebind as worker, then execute"
+  );
+  assert.match(
+    section,
+    /When no live worker can be established for the stream, surface the\n     request as operator-gated state alongside the residue check and do\n     not re-dispatch it/,
+    "operator-gated fallback when no live worker"
+  );
+  assert.match(
+    section,
+    /the\n     request is re-waited, not re-dispatched \(re-dispatching would run\n     the unit twice\)/,
+    "requests are re-waited, not re-dispatched"
+  );
 });
 
 /**
@@ -329,7 +362,7 @@ test("104-EXT-5: residue check runs before fresh dispatch and stops on residue",
     .split(/^## /m)
     .find((s) => s.startsWith("Interrupted batches"));
   assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
-  assert.match(section, /run the residue check on each\n   agent's stream worktree/);
+  assert.match(section, /run the residue check on each\s+agent's\s+stream worktree/);
   assert.match(section, /`git status\n   --porcelain`/);
   assert.match(
     section,
