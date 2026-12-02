@@ -33,6 +33,14 @@ running in terminal-manager panes (each with the agent-mailbox
 extension). Each
 agent is executing a plan from `.todo/` unit by unit.
 
+**Stream-worktree rule (both paths).** The stream's worktree root is
+`../<repo>-wt/<stream>` on the stream's branch (resolved via `git worktree
+list`, the same root /plan-kick uses); it must already exist —
+plan-drive never creates a worktree. If the stream worktree is missing,
+report NEEDS_INPUT naming it and stop. This rule applies on the plain drive
+path and on the renewal path alike; the Renewal section references it
+instead of restating it.
+
 **Default: drive to completion.** Unless the operator says otherwise, you
 drive the agent through every remaining unit of the plan in this session.
 You stop driving an agent only when (a) a gate status requires it
@@ -80,10 +88,9 @@ worker pane is retired and a fresh one is started in its place before any
 drive step runs — this is how the operator swaps the worker's model
 mid-stream:
 
-1. Resolve the worktree root for the stream exactly as /plan-kick does:
-   `../<repo>-wt/<stream>` on the stream's branch (via `git worktree list`;
-   it must already exist — plan-drive never creates a worktree; if it is
-   missing, report NEEDS_INPUT naming it and stop).
+1. Resolve the worktree root for the stream per the stream-worktree rule in
+   the header (same root /plan-kick uses; missing worktree → NEEDS_INPUT
+   naming it and stop).
 2. Retire the pane via the retire-pane op (table above), bound to the
    resolved manager. The mailbox requests addressed to the stream identity
    are unaffected by the pane going away — pending ones are reconciled by
