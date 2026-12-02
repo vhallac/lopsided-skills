@@ -18,7 +18,8 @@ and every step below that says "project root" means that worktree root.
 AGENT_PANE over the manager's native id). For `hc` this is also the
 `--name <pane-name>` value (the stream name, which must fit the manager's
 `--name` charset); for `herdr` the wrapper binds it as `--env
-AGENT_PANE=<stream>` on `herdr tab create`. Resolve the pane address once
+AGENT_PANE=<stream>` (the start/reuse row below carries the full binding).
+Resolve the pane address once
 (step 3) and use the stream name as the `worker` for `agent_request` and
 when handing off to /plan-drive. If `$1` does not fit the manager's
 `--name` charset, report NEEDS_INPUT — never mangle the name.

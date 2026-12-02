@@ -54,10 +54,6 @@ test("C1: manager-specific commands occur only in the manager-resolution block",
     ];
 
     for (const line of outside) {
-      // Identity-binding prose (AGENT_PANE=<stream>) explains how the herdr
-      // wrapper binds the stream identity; the renewal prose names the
-      // hc re-check. Neither is a prompt step.
-      if (/AGENT_PANE=<stream>|re-check `hc ls --json`/.test(line)) continue;
       assert.doesNotMatch(
         line,
         MANAGER_COMMAND,
@@ -256,6 +252,9 @@ test("104-EXT-2: --renew retires the pane and restarts pinned to --model", () =>
   assert.match(section, /--model <spec>` verbatim so the fresh spawn is pinned/);
   assert.match(section, /Re-resolve the pane address via the name-list op/);
   assert.match(section, /The mailbox identity is still the stream name itself/);
+  assert.match(section, /if the wrapper emits a reuse\n   note, surface it to the operator/);
+  assert.match(section, /actual pin state/);
+  assert.match(section, /a reuse note means `--model` was not applied/);
 });
 
 /**
