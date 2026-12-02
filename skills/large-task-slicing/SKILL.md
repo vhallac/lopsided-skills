@@ -209,9 +209,12 @@ was hand-edited. Do not recreate `.plan-state` yourself:
 Each unit is committed exactly once, and the commit is written **after** the
 `plan.py complete` mark (the mark is part of the unit's work, so it must land
 in the same commit when `.todo/` is tracked). A dirty worktree between units
-is the partial-unit signal: if anything is left uncommitted at the start of
-the next frontier dispatch, the previous unit was not actually complete —
-reconcile before dispatching the next unit. The commit must not contradict
+means work not at its commit boundary — a partial unit or a
+completed-but-uncommitted unit. If anything is left uncommitted at the start
+of the next frontier dispatch, reconcile the residue against the plan marks
+before dispatching the next unit: a unit carrying a DONE completion mark is
+a lost commit — offer commit/verify, never discard or re-dispatch it;
+keep/discard applies only to units with no completion mark. The commit must not contradict
 the unit's recorded evidence: whatever the verify step produced is what the
 commit contains.
 

@@ -226,14 +226,18 @@ consume.
    re-waited, not re-dispatched — re-dispatching would run the unit twice.
 4. Before dispatching anything fresh, run the residue check on each
    agent's stream worktree (`../<repo>-wt/<stream>`): `git status
-   --porcelain` and a diff of the working tree against `HEAD`. Crash
-   residue is an uncommitted partial unit — edits written after the last
-   atomic commit with no plan.py complete mark. Surface the residue to the
-   operator with the affected unit(s) and STOP the drive for that agent:
-   the operator decides whether the partial work is kept (resume the unit
-   with the working tree as-is) or discarded (checkout/discard, then
-   re-dispatch). Never dispatch a frontier unit on top of unexplained
-   residue.
+   --porcelain` and a diff of the working tree against `HEAD`. Reconcile
+   the residue against `plan.py status` before classifying it. When the
+   affected unit carries a DONE completion mark, the residue is a lost
+   commit — surface `completed unit, lost commit` and offer
+   commit/verify; never discard or re-dispatch a DONE unit. When the
+   unit carries no completion mark, the residue is uncommitted partial
+   work — surface the residue to the operator with the affected unit(s)
+   and STOP the drive for that agent: the operator decides whether the
+   partial work is kept (resume the unit with the working tree as-is) or
+   discarded (checkout/discard, then re-dispatch). Keep/discard applies
+   only to units with no completion mark. Never dispatch a frontier
+   unit on top of unexplained residue.
 5. Only units with no live request, no recorded outcome, and no residue on
    the worktree are dispatched fresh (via the dispatch + delivery steps of
    the drive loop).

@@ -311,13 +311,17 @@ test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-d
 /**
  * claim: 104-EXT-5/E5/test_residue_check_precedes_fresh_dispatch
  * claim text: a resumed/fresh drive session runs the residue check (git
- *   status --porcelain + diff against HEAD on the stream worktree) before
- *   any fresh dispatch; crash residue is surfaced to the operator and the
- *   drive stops for that agent
+ *   status --porcelain + diff against HEAD on the stream worktree) and
+ *   reconciles the residue against plan.py status before any fresh
+ *   dispatch; residue on a DONE-marked unit is classified completed unit,
+ *   lost commit (offer commit/verify, never discard or re-dispatch the
+ *   DONE unit); residue on a unit with no completion mark is surfaced to
+ *   the operator and the drive stops for that agent
  * scenario: Scenario: residue check — Given the interrupted batches section
  *   of plan-drive.md When the section text is inspected Then the residue
- *   check, the operator surfacing, and the no-dispatch-on-residue rule all
- *   appear, with the residue check ordered before fresh dispatch
+ *   check, the mark-reconciliation classification split (lost commit vs
+ *   keep/discard on unmarked units), and the no-dispatch-on-residue rule
+ *   all appear, with the residue check ordered before fresh dispatch
  */
 test("104-EXT-5: residue check runs before fresh dispatch and stops on residue", () => {
   const drive = readPrompt("plan-drive.md");
@@ -329,10 +333,25 @@ test("104-EXT-5: residue check runs before fresh dispatch and stops on residue",
   assert.match(section, /`git status\n   --porcelain`/);
   assert.match(
     section,
-    /Surface the residue to the\s+operator with the affected unit\(s\) and STOP the drive for that agent/,
+    /surface the residue to the\s+operator with the affected unit\(s\)\s+and STOP the drive for that agent/,
     "crash residue is surfaced and the drive stops for the operator"
   );
-  assert.match(section, /Never dispatch a frontier unit on top of unexplained\n   residue/);
+  assert.match(section, /Never dispatch a frontier\s+unit on top of unexplained\s+residue/);
+  assert.match(
+    section,
+    /Reconcile\s+the residue against `plan\.py status` before classifying it/,
+    "residue classification reconciles against the plan marks"
+  );
+  assert.match(
+    section,
+    /the residue is a lost\s+commit — surface `completed unit, lost commit` and offer\s+commit\/verify; never discard or re-dispatch a DONE unit/,
+    "DONE-marked unit residue is classified as a lost commit"
+  );
+  assert.match(
+    section,
+    /Keep\/discard applies\s+only to units with no completion mark/,
+    "keep/discard is restricted to units without a completion mark"
+  );
   const residuePos = section.search(/residue check/);
   const freshPos = section.search(/are dispatched fresh/);
   assert.ok(residuePos !== -1 && freshPos > residuePos, "residue check precedes fresh dispatch");
