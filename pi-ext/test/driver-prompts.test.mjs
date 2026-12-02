@@ -245,7 +245,10 @@ test("104-EXT-9: plan-drive never creates a worktree; missing worktree is NEEDS_
  *   retire-pane op, starts a fresh worker with cwd = the worktree root,
  *   identity bound at spawn (AGENT_PANE=<stream>), and --model <spec> passed
  *   verbatim so the fresh spawn is pinned; the pane address is re-resolved
- *   and the mailbox identity stays the stream name
+ *   and the mailbox identity stays the stream name; the retire-pane row is
+ *   executable from its own row — for herdr it derives the tab from the
+ *   pane via `herdr pane list` (the entry whose `pane_id` matches) and
+ *   closes it with `herdr tab close <tab-id>`
  * scenario: Scenario: --renew with model pin — Given the renewal section of
  *   plan-drive.md When the section text is inspected Then it retires the
  *   pane via the retire-pane op And starts the fresh worker pinned to
@@ -256,6 +259,11 @@ test("104-EXT-2: --renew retires the pane and restarts pinned to --model", () =>
   const section = drive.split(/^## /m).find((s) => s.startsWith("Renewal"));
   assert.ok(section, "plan-drive.md carries a Renewal section");
   assert.match(section, /retire-pane op/);
+  assert.match(
+    drive,
+    /resolve the pane behind the stream via the name-list op, then derive its tab via `herdr pane list` \(the entry whose `pane_id` matches the resolved pane\) and close it: `herdr tab close <tab-id>`/,
+    "retire-pane row is executable from its own row: pane-to-tab derivation pinned"
+  );
   assert.match(section, /AGENT_PANE=<stream>/);
   assert.match(section, /--model <spec>` verbatim so the fresh spawn is pinned/);
   assert.match(section, /Re-resolve the pane address via the name-list op/);

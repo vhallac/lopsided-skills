@@ -67,7 +67,7 @@ on `pane_id` equality with $1 — $1 is a stream handle, not a pane id.
 | name-list (all agents → mailbox identities) | `hc ls --json` → named terminals with their ids | `herdr agent list` → entries with `pane_id` |
 | deliver message | `hc send <pane-name> "<text>"` (non-blocking paste + enter; accepts a terminal address or a name) | `herdr agent prompt <name> -- "<text>"` (delivery only — never pass `--wait`, never use it as a wait) |
 | read pane tail | `hc read <pane-name>` | `herdr agent read <name> --source recent --lines N` |
-| retire pane | `hc kill <pane-name>` | resolve the pane behind the stream via the name-list op, close its tab: `herdr tab close <tab-id>` |
+| retire pane | `hc kill <pane-name>` | executable from this row: resolve the pane behind the stream via the name-list op, then derive its tab via `herdr pane list` (the entry whose `pane_id` matches the resolved pane) and close it: `herdr tab close <tab-id>` |
 
 Wait is not a manager operation: the only wait anywhere in this prompt is
 `agent_wait` on a concrete `requestId`.
