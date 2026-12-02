@@ -6,7 +6,7 @@
 013 — mailbox-record-mutation-locking — accepted
 012 — mailbox-store-error-handling — accepted
 011 — mailbox-cli-node-package-bin — accepted
-010 — claim-record-location — accepted (amended 2026-10-25)
+010 — claim-record-location — accepted (amended 2026-12-01)
 009 — language-extractor-dispatch — accepted
 008 — stdin-placeholder-alias — accepted
 007 — skill-file-shape-instructions-only — accepted
