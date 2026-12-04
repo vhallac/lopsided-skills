@@ -61,7 +61,7 @@ else
       if [ -n "$WORKSPACE" ]; then
         ws_arg="--workspace $WORKSPACE"
       fi
-      TAB="$({ herdr tab create --cwd "$CWD" --label "$NAME" $ws_arg; } | sed -n 's/.*"tab_id":"\([^"]*\)".*/\1/p')"
+      TAB="$({ herdr tab create --cwd "$CWD" --label "$NAME" --env "AGENT_PANE=$NAME" $ws_arg; } | sed -n 's/.*"tab_id":"\([^"]*\)".*/\1/p')"
       [ -n "$TAB" ] || { echo "failed to create tab" >&2; exit 1; }
       echo "created tab $TAB"
     fi

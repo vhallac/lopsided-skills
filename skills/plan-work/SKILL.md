@@ -108,7 +108,17 @@ growing the change.
 Before scope lock, give the plan an isolated root via the worktree-management
 skill, **consuming the step-0 branch decision**: `create` a worktree (new
 branch from the default branch) for `create`, or `attach` the PR branch for
-`attach`. All subsequent steps run with root = the workspace path — `.todo/`
+`attach`.
+
+**Reuse rule:** if the current working directory is already a worktree of
+this repository on a non-default branch, execute within it — create nothing
+and skip the create/attach step. This is the case when the workspace was
+created before the agent was kicked off (e.g. by a kick-off prompt that
+resolves and creates the stream worktree itself): the worktree already
+exists, the branch is already checked out here, and creating a second root
+on the same branch is impossible (git refuses a duplicate branch checkout).
+
+All subsequent steps run with root = the workspace path — `.todo/`
 is born inside it, and `plan.py init` in step 4 targets the workspace, not the
 main checkout.
 Record the workspace path and branch in the plan skeleton's Goal memory.

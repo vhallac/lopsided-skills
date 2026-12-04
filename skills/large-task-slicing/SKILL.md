@@ -204,6 +204,17 @@ was hand-edited. Do not recreate `.plan-state` yourself:
    frontmatter was stripped, so re-ticket cannot bless that removal.
 4. Never delete or rewrite `.todo/.plan-state` by hand; the only writer is `plan.py`.
 
+### Operation: Atomic commits per unit
+
+Each unit is committed exactly once, and the commit is written **after** the
+`plan.py complete` mark (the mark is part of the unit's work, so it must land
+in the same commit when `.todo/` is tracked). A dirty worktree between units
+is the partial-unit signal: if anything is left uncommitted at the start of
+the next frontier dispatch, the previous unit was not actually complete —
+reconcile before dispatching the next unit. The commit must not contradict
+the unit's recorded evidence: whatever the verify step produced is what the
+commit contains.
+
 ---
 
 ## Single Plan Enforcement

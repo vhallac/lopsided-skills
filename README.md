@@ -172,16 +172,33 @@ Assume they are on PATH in the following prompts; each driver prompt states
 this precondition where its wrapper is invoked.
 
 The package also publishes two prompts (under `prompts/`, via the `pi`
-manifest's `pi.prompts`): `/plan-kick` kicks off a plan agent and has it
-construct a review-gated plan for an issue, and `/plan-drive` drives that
-agent unit by unit over correlated mailbox requests, and by default drives
-the whole plan to completion in one session (stopping only on a non-clean
-gate status, a reported open issue, or an exhausted plan). Both prompts are
-manager-agnostic: they resolve the pane manager once per session from the
-environment (`HC_TERMINAL_ID` → hc, `HERDR_WORKSPACE_ID` → herdr, neither
-set → stop with a `NEEDS_INPUT` request). After
-installing, the driver prompts are available as slash commands in your pi
-session.
+manifest's `pi.prompts`): `/plan-kick <stream> <task-directive...>` kicks
+off a plan agent and has it construct a review-gated plan for an issue,
+and `/plan-drive <stream>` drives that agent unit by unit over correlated
+mailbox requests, and by default drives the whole plan to completion in one
+session (stopping only on a non-clean gate status, a reported open issue,
+or an exhausted plan). Both prompts are manager-agnostic: they resolve the
+pane manager once per session from the environment (`HC_TERMINAL_ID` → hc,
+`HERDR_WORKSPACE_ID` → herdr, neither set → stop with a `NEEDS_INPUT`
+request). After installing, the driver prompts are available as slash
+commands in your pi session.
+
+Both prompts key everything on a **stream handle** (`$1`), not on a raw
+agent or pane name. The stream is resolved to a git worktree at
+`../<repo>-wt/<stream>` via `git worktree list` — `/plan-kick` creates the
+worktree (and its branch) if absent — and the worker's mailbox identity is
+bound to the stream name itself at spawn (`AGENT_PANE=<stream>`, for both
+managers), so the stream handle is all you ever pass to the mailbox tools.
+
+`/plan-drive` takes two optional flags: `--renew` retires the stream's
+existing pane and spawns a fresh worker before the drive loop (rebinding
+the mailbox identity to the stream), and `--model <provider>/<model>[:<thinking>]`
+pins the model for that fresh spawn — honored only together with `--renew`
+(a bare `--model` is ignored and reported). On a fresh controller session
+`/plan-drive` reconciles instead of re-dispatching: pending mailbox
+requests are re-bound and re-waited, never duplicated, and any worktree
+residue (uncommitted changes from a partially executed unit) stops the
+drive for the operator before the frontier is dispatched.
 
 The repo carries a `package.json` with the `pi-package` keyword and a `pi`
 manifest pointing at `./skills` and the `agent-mailbox` extension, so the pi
@@ -203,7 +220,8 @@ One symlink feeds both agents; the repo stays the single source of truth.
 Early days: these skills are working drafts in daily use. More will follow in
 a proper project structure. Expect churn. The published prompts `/plan-kick`
 and `/plan-drive` drive plan agents over the agent-mailbox extension, across
-any supported pane manager; they are new and expect churn too.
+any supported pane manager, with each plan agent bound to a named stream and
+its git worktree; they are new and expect churn too.
 
 ## License
 

@@ -1,12 +1,13 @@
 ---
 description: Drive one or more plan agents through plan execution — request, wait, gate
-argument-hint: "<agent-mailbox-identity> [-- directives]"
+argument-hint: "<stream> [--renew] [--model <spec>] [-- directives]"
 ---
 
-Drive the plan agent(s): $1 is the agent's **mailbox identity** (or mailbox
-identities before `--`) — the pane name for `hc`, the pane id for `herdr`,
-resolved from the agent name by /plan-kick. It is the identity the mailbox
-tools address.
+Drive the plan agent(s): $1 is the **stream handle** (or stream handles
+before `--`) — the same name given to /plan-kick. The agent's mailbox
+identity IS the stream name itself (plan-kick starts the worker with
+`AGENT_PANE=<stream>`), so the stream handle addresses the mailbox tools
+directly for both managers.
 
 The full argument list of this invocation is: $@. Arguments before `--` are
 mailbox identities ($1 is the first); anything after `--` is an operator
@@ -15,6 +16,17 @@ session: quote it exactly when relaying to agents, apply it in every gate
 decision, and never paraphrase or drop it. If the directive conflicts with a
 plan unit, surface the conflict to the operator instead of silently
 deviating.
+
+Two flags are recognized before the mailbox identities: `--renew` and
+`--model <provider>/<model>[:<thinking>]`. Strip both (with `--model`'s
+value) from the invocation arguments before treating the rest as
+identities/directive, so the directive text stays verbatim. Pass the model
+spec through verbatim — never split or rewrite it (pi parses it natively).
+`--model` is honored only together with `--renew` (the model is pinned at
+spawn); `--model` without `--renew` is ignored — report that to the
+operator before continuing the drive with the pane's existing model.
+`--renew` is applied once, before the drive loop starts (see the renewal
+section below).
 
 You are the intermediary between the operator and one or more pi agents
 running in terminal-manager panes (each with the agent-mailbox
@@ -46,18 +58,49 @@ availability and do NOT re-resolve later in the prompt:
 Bind the neutral operations to the resolved manager's commands. Outside this
 block the prompt refers only to the neutral op names — never to concrete
 manager commands. For `hc`, $1 is the pane name and the deliver/read ops
-address it directly. For `herdr`, $1 is the pane id while deliver/read are
-agent-name addressed: resolve the name once per session via the name-list
-op and match the entry whose `pane_id` equals $1.
+address it directly. For `herdr`, deliver/read are agent-name addressed: resolve the name once
+per session via the name-list op and match the entry whose name equals $1
+(the stream); the matched entry is the pane behind the stream. Never match
+on `pane_id` equality with $1 — $1 is a stream handle, not a pane id.
 
 | Neutral op | hc binding | herdr binding |
 |---|---|---|
 | name-list (all agents → mailbox identities) | `hc ls --json` → named terminals with their ids | `herdr agent list` → entries with `pane_id` |
 | deliver message | `hc send <pane-name> "<text>"` (non-blocking paste + enter; accepts a terminal address or a name) | `herdr agent prompt <name> -- "<text>"` (delivery only — never pass `--wait`, never use it as a wait) |
 | read pane tail | `hc read <pane-name>` | `herdr agent read <name> --source recent --lines N` |
+| retire pane | `hc kill <pane-name>` | resolve the pane behind the stream via the name-list op, close its tab: `herdr tab close <tab-id>` |
 
 Wait is not a manager operation: the only wait anywhere in this prompt is
 `agent_wait` on a concrete `requestId`.
+
+## Renewal (`--renew`, optional, once before the drive loop)
+
+Without `--renew` skip this section entirely. With `--renew` the stream's
+worker pane is retired and a fresh one is started in its place before any
+drive step runs — this is how the operator swaps the worker's model
+mid-stream:
+
+1. Resolve the worktree root for the stream exactly as /plan-kick does:
+   `../<repo>-wt/<stream>` on the stream's branch (via `git worktree list`;
+   it must already exist — plan-drive never creates a worktree; if it is
+   missing, report NEEDS_INPUT naming it and stop).
+2. Retire the pane via the retire-pane op (table above), bound to the
+   resolved manager. The mailbox requests addressed to the stream identity
+   are unaffected by the pane going away — pending ones are reconciled by
+   the resume rules below if any are live.
+3. Start the fresh worker with the start/reuse op (plan-kick's table):
+   cwd = the worktree root, identity bound at spawn (`AGENT_PANE=<stream>`),
+   and pass `--model <spec>` verbatim so the fresh spawn is pinned to the
+   requested model. On hc, if the name is still live after the kill, the
+   start op reuses it — make sure the pane is actually gone before
+   starting (re-check `hc ls --json`), otherwise the model pin would be
+   silently dropped by a reuse.
+4. Re-resolve the pane address via the name-list op — the pane behind the
+   stream has changed, the old address must not be reused.
+5. The mailbox identity is still the stream name itself: the drive loop,
+   dispatch, waits, and gates continue unchanged against the new pane.
+   Report the renewal (old pane retired, fresh pane pinned to `<spec>`) to
+   the operator as part of the first gate report.
 
 ## Step 0 — bind the issue (once per agent, before driving)
 
@@ -178,8 +221,19 @@ consume.
 3. Re-arm `agent_wait` on any request that already has a reply waiting
    (consume it, gate on it). Requests still pending with no reply are
    re-waited, not re-dispatched — re-dispatching would run the unit twice.
-4. Only units with no live request and no recorded outcome are dispatched
-   fresh (via the dispatch + delivery steps of the drive loop).
+4. Before dispatching anything fresh, run the residue check on each
+   agent's stream worktree (`../<repo>-wt/<stream>`): `git status
+   --porcelain` and a diff of the working tree against `HEAD`. Crash
+   residue is an uncommitted partial unit — edits written after the last
+   atomic commit with no plan.py complete mark. Surface the residue to the
+   operator with the affected unit(s) and STOP the drive for that agent:
+   the operator decides whether the partial work is kept (resume the unit
+   with the working tree as-is) or discarded (checkout/discard, then
+   re-dispatch). Never dispatch a frontier unit on top of unexplained
+   residue.
+5. Only units with no live request, no recorded outcome, and no residue on
+   the worktree are dispatched fresh (via the dispatch + delivery steps of
+   the drive loop).
 
 ## Manual mode (operator drives)
 
