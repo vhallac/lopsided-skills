@@ -439,12 +439,41 @@ test("111-SC-1: herdr deliver row uses positional text without a -- separator", 
     );
     assert.ok(row, `${name} has a deliver-message row`);
     const herdrCell = row.split("|")[3]?.trim() ?? "";
-    assert.match(herdrCell, /`herdr agent prompt <name> "<text>"`/,
-      `${name} herdr deliver cell uses positional prompt text`);
+    assert.match(herdrCell, /`herdr agent prompt <name> "Request <requestId>: <text>"`/,
+      `${name} herdr deliver cell uses positional prompt text carrying the requestId`);
     assert.doesNotMatch(herdrCell, /prompt <name> -- /,
       `${name} herdr deliver cell carries no -- separator before the text`);
     assert.match(herdrCell, /never pass `--wait`/,
       `${name} keeps the delivery-only/no---wait rule`);
+  }
+});
+
+/**
+ * claim: 111-SC-2/2/test_herdr_delivery_carries_request_id
+ * claim text: the herdr deliver-row prompt text is `Request <requestId>:
+ *   <text>` and the row obliges the worker to answer via
+ *   `agent_reply(requestId, ...)` with status and report — the op cannot
+ *   silently drop correlation
+ * scenario: Scenario: herdr delivery carries the correlated request
+ *   identity — Given a correlated agent_request returned a requestId When
+ *   the manager delivers the request through the herdr deliver op Then the
+ *   delivered text includes `Request <requestId>:` And it requires the
+ *   worker to answer via `agent_reply(requestId, ...)` with status and
+ *   report
+ */
+test("111-SC-2: herdr delivery carries requestId and reply obligation", () => {
+  for (const name of PROMPT_FILES) {
+    const row = resolutionBlock(name).find((line) =>
+      line.startsWith("| deliver message |")
+    );
+    assert.ok(row, `${name} has a deliver-message row`);
+    const herdrCell = row.split("|")[3]?.trim() ?? "";
+    assert.match(herdrCell, /Request <requestId>: <text>/,
+      `${name} herdr deliver cell carries Request <requestId>: in the text`);
+    assert.match(herdrCell, /agent_reply\(requestId, \.\.\.\)/,
+      `${name} herdr deliver cell obliges agent_reply(requestId, ...)`);
+    assert.match(herdrCell, /with status and report/,
+      `${name} herdr deliver cell requires status and report in the reply`);
   }
 });
 
