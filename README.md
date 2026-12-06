@@ -195,10 +195,16 @@ existing pane and spawns a fresh worker before the drive loop (rebinding
 the mailbox identity to the stream), and `--model <provider>/<model>[:<thinking>]`
 pins the model for that fresh spawn — honored only together with `--renew`
 (a bare `--model` is ignored and reported). On a fresh controller session
-`/plan-drive` reconciles instead of re-dispatching: pending mailbox
-requests are re-bound and re-waited, never duplicated, and any worktree
-residue (uncommitted changes from a partially executed unit) stops the
-drive for the operator before the frontier is dispatched.
+`/plan-drive` reconciles instead of re-dispatching: each pending mailbox
+request is checked against worker liveness — a replaced or gone worker is
+instructed (after `agent_rebind`) to execute the request, and if no live
+worker can be established the request is surfaced as operator-gated state.
+The residue check runs before any re-wait: uncommitted changes are
+classified against the plan mark — a unit with no completion mark is
+partial work (keep/discard offered, drive stopped); a unit that already
+bears its DONE mark is a **lost commit** (commit/verify offered, never
+discarded, never re-dispatched). The frontier is not dispatched until the
+residue is resolved.
 
 The repo carries a `package.json` with the `pi-package` keyword and a `pi`
 manifest pointing at `./skills` and the `agent-mailbox` extension, so the pi
