@@ -421,6 +421,33 @@ test("104-EXT-5: residue check runs before fresh dispatch and stops on residue",
  *   text is inspected Then the name-equality match rule is stated and
  *   pane_id equality with $1 is named as never-the-match-rule
  */
+/**
+ * claim: 111-SC-1/1/test_herdr_deliver_row_uses_positional_text
+ * claim text: the herdr deliver-row op is `herdr agent prompt <name>
+ *   "<text>"` — positional prompt text with no `--` separator before the
+ *   prompt text — while keeping the delivery-only/no-`--wait` rule
+ * scenario: Scenario: herdr deliver row uses positional prompt text — Given
+ *   the manager-resolution deliver rows in plan-kick.md and plan-drive.md
+ *   When the herdr binding is inspected Then it invokes `herdr agent prompt
+ *   <name> "<text>"` without a `--` separator And the prompt text is
+ *   delivered to the worker
+ */
+test("111-SC-1: herdr deliver row uses positional text without a -- separator", () => {
+  for (const name of PROMPT_FILES) {
+    const row = resolutionBlock(name).find((line) =>
+      line.startsWith("| deliver message |")
+    );
+    assert.ok(row, `${name} has a deliver-message row`);
+    const herdrCell = row.split("|")[3]?.trim() ?? "";
+    assert.match(herdrCell, /`herdr agent prompt <name> "<text>"`/,
+      `${name} herdr deliver cell uses positional prompt text`);
+    assert.doesNotMatch(herdrCell, /prompt <name> -- /,
+      `${name} herdr deliver cell carries no -- separator before the text`);
+    assert.match(herdrCell, /never pass `--wait`/,
+      `${name} keeps the delivery-only/no---wait rule`);
+  }
+});
+
 test("104-SC-2: herdr pane resolution matches by stream name, never by pane_id", () => {
   const drive = readPrompt("plan-drive.md");
   const block = drive
