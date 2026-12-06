@@ -63,7 +63,7 @@ manager commands:
 |---|---|---|
 | start/reuse worker | `hc run --bg --cwd <worktree-root> --name <stream> env AGENT_PANE=<stream> MAILBOX_DIR=<mailbox-store> pi [--model <spec>]` (start; reuse when `hc ls --json` already shows that name) | `herdr-plan-agent <stream> --cwd <worktree-root> [--model <spec>]` wrapper (starts or reuses the existing agent; the wrapper passes `--env AGENT_PANE=<stream>` on `herdr tab create` so the spawned agent binds the mailbox identity to the stream); the wrapper must be on PATH — the pi install does not put package `bin` entries there (see README Installation section); if not found, report NEEDS_INPUT saying so |
 | address map (stream → pane address) | `hc ls --json` → the terminal whose name is `<stream>`; its id (e.g. `t12`) is the pane address | `herdr agent get <stream>` → its `pane_id` is the pane address (the mailbox identity is the stream itself via AGENT_PANE) |
-| deliver message | `hc send <pane-name> "<text>"` (non-blocking paste + enter; accepts a terminal address or a name) | `herdr agent prompt <name> -- "<text>"` (delivery only — never pass `--wait`, never use it as a wait) |
+| deliver message | `hc send <pane-name> "<text>"` (non-blocking paste + enter; accepts a terminal address or a name) | `herdr agent prompt <name> "<text>"` (positional prompt text — no `--` separator; delivery only — never pass `--wait`, never use it as a wait) |
 | read pane tail | `hc read <pane-name>` | `herdr agent read <name> --source recent --lines N` |
 
 `<mailbox-store>` is the store the mailbox CLI itself resolves: `$MAILBOX_DIR`
