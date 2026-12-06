@@ -230,13 +230,18 @@ comment prefix:
   step: observable outcome under stated conditions, no implementation
   vocabulary.
 - `scenario:` — the full Gherkin scenario the test realizes: the `Scenario:`
-  name plus its `Given` / `When` / `Then` steps, each continuation line
-  carrying the block's comment prefix. The record is authoritative for the
+  name plus its `Given` / `When` / `Then` steps on continuation lines, each
+  carrying the block's comment prefix. One field may hold several scenarios:
+  write them one `Scenario:` block after another, and the reviewer classifies
+  and checks each one separately. The record is authoritative for the
   scenario — the reviewer walks these steps against the test body, so a step
-  missing from the record cannot be checked against the test. The
-  name-plus-`Then` paraphrase is the **legacy** form emitted before this rule;
-  a record in that form supports only a partial fidelity check (see the
-  `review-change` method).
+  missing from the record cannot be checked against the test. Records are
+  classified by **shape, not by emission date**: any record not in the
+  continuation-line form above — the name-plus-`Then` paraphrase, a
+  single-line multi-step paraphrase, any other abbreviated shape — is
+  **legacy**, whatever its age, and a legacy record supports only a partial
+  fidelity check (see the `review-change` method). A record in the full form
+  supports the full walk, whatever its age.
 
 Example (Python):
 

@@ -27,15 +27,20 @@ unchanged; coverage/waiver residue now lives with the test-side comment.
 
 **Amended 2026-12-01 (issue #46):** the claim block's `scenario:` field
 carries the **full Gherkin scenario** — the `Scenario:` name plus its
-`Given` / `When` / `Then` steps — not a name-plus-`Then` paraphrase. The
+`Given` / `When` / `Then` steps on continuation lines — not a paraphrase. The
 record is authoritative for the scenario so a reviewer can walk each recorded
 step against the test body; a paraphrased record omits steps and cannot
-anchor a fidelity check. The name-plus-`Then` form is legacy: a record in
-that form supports only a partial check (`Then`-vs-assertion and the
+anchor the step-by-step walk. One field may carry several scenarios, written
+one `Scenario:` block after another: each is classified and walked on its
+own, so no scenario in the field is silently dropped. A record is classified
+by **shape, not by emission date** — a full-form record supports the full
+walk regardless of when it was emitted, and any other shape (the
+name-plus-`Then` paraphrase, a single-line multi-step paraphrase) is legacy
+and supports only a partial check (`Then`-vs-assertion and the
 shape-implied falsifier). This extends the same record-location question, not
 a supersede — the mapping key, the read-only-at-review rule, and the
 operator-writes-residue rule are unchanged; only the `scenario:` field's
-required content is pinned.
+required content and the record-form classification are pinned.
 
 **Original decision (2026-10-23):** the persistent claim record was the
 behavioral-test-writing traceability report, **committed in the repository
@@ -54,6 +59,11 @@ No separate claim-record store is introduced.
   committed test files; no extra tooling or index.
 - If a domain has no committed claim record, every new claim is
   treated as unmapped — the presence check applies with no special case.
+- Record form decides walk depth, not record age: a `scenario:` field in the
+  full continuation-line form supports the full fidelity walk whatever its
+  emission date; a legacy (paraphrased) record supports only the partial
+  check; a field carrying several scenarios is split at `Scenario:`
+  boundaries and each scenario is classified and walked separately.
 - The assumption was validated by the issue #31 manual scenario trial
   (2026-10-23): a committed `CLAIM-RECORD.md` with stable claim ids was
   located and updated through the full presence-check → waiver → residue
