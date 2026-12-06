@@ -53,7 +53,7 @@ The presence check establishes that a test exists for each new claim; the fideli
 
 Always attempt the record lookup the presence check performs. When no claim record is locatable, extension 1.a applies — the walk is never silently skipped.
 
-1. **Walk the recorded scenario against the test body.** For each new claim with a mapped test, take the recorded `scenario:` text — the full `Given` / `When` / `Then` steps — and locate each step in the test body: setup vs `Given`, action vs `When`, each `Then` vs an assertion. A step established only indirectly by a shared helper counts as established (extension 1.b); a finding is raised only for a step that is absent.
+1. **Walk the recorded scenario against the test body.** For each new claim with a mapped test, take the recorded `scenario:` text, split it at each `Scenario:` boundary into its recorded scenarios, and process every scenario it carries: for each, take the full `Given` / `When` / `Then` steps and locate each step in the test body — setup vs `Given`, action vs `When`, each `Then` vs an assertion. A step established only indirectly by a shared helper counts as established (extension 1.b); a finding is raised only for a step that is absent.
 2. **Check the falsifying example the claim's shape implies exists.** Per the claim-shape mapping in `behavioral-test-writing`: boundary examples at N-1 / N / N+1 for limits; the second — possibly concurrent — occurrence for a cardinality limit where N = 1; one case per covered failure mode for atomicity or durability claims; at least one discriminating fixture per free input dimension for equivalence or parity claims. A claim tested only on its happy path is a finding.
 3. **Reverse pass (test → claim).** For each significant test added or modified by the changeset — one asserting externally observable behavior, the term the *Tests* section already uses — with no mapped claim, record what behavior it verifies. A test that verifies behavior no claim covers is a finding. Untouched tests keep their existing coverage status.
 
@@ -65,13 +65,15 @@ A fidelity mismatch is a **separate finding** from the presence check's insuffic
 - a different decomposition or naming — the steps are exercised, the wording differs — **Minor or below**;
 - an absent step or a missing falsifying case — **Important**, or **Blocking** only when a concrete counterexample is constructed.
 
+A fidelity finding names the scenario it applies to — the `Scenario:` name — whenever the claim record carries more than one scenario, so a finding is never ambiguous as to which scenario it covers.
+
 The verdict then follows from the findings via the mapping table in [Verdict](#verdict). No new severity class and no new verdict rule are introduced; the coverage blocking rule stays reserved for unmapped claims.
 
 ### Fidelity walk extensions
 
 1.a. IF the claim record is missing or unlocatable; THEN fall back to the presence-check behavior (all new claims unmapped) and note the record gap as a finding against the changeset — the claims are unmapped, so the coverage blocking rule applies — never silently skip the check.
 1.b. IF a step is exercised only indirectly (a shared helper establishes the `Given`); THEN count it as established; the finding is only for absent steps.
-1.c. IF the claim record carries only the legacy name-plus-`Then` form (blocks emitted before the full-scenario rule); THEN run the partial check — `Then`-vs-assertion and falsifier only — and raise no `Given` / `When` findings for it.
+1.c. IF a scenario entry in the claim record is not in the full form — the `Scenario:` name plus its `Given` / `When` / `Then` continuation lines — whatever date it was emitted on (the name-plus-`Then` paraphrase, a single-line multi-step paraphrase, any other abbreviated shape); THEN classify that entry as **legacy** and run the partial check for it only — `Then`-vs-assertion and falsifier — raising no `Given` / `When` findings for it. Entries are classified one at a time, not by the record as a whole: a full-form entry is walked step by step even when a sibling entry in the same field is legacy, and any finding raised against a legacy entry names the scenario it covers.
 
 
 ## Falsification procedure
