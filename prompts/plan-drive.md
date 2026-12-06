@@ -232,7 +232,9 @@ consume.
 3. Before re-waiting anything, run the residue check on each agent's
    stream worktree (`../<repo>-wt/<stream>`): `git status
    --porcelain` and a diff of the working tree against `HEAD`. Reconcile
-   the residue against `plan.py status` before classifying it. When the
+   the residue against `plan.py status` before classifying it. If `.todo/`
+   is gone, `plan.py status` still tells the two cases apart: an archived
+   report (plan complete — no re-dispatch) versus the no-plan error. When the
    affected unit carries a DONE completion mark, the residue is a lost
    commit — surface `completed unit, lost commit` and offer
    commit/verify; never discard or re-dispatch a DONE unit. When the

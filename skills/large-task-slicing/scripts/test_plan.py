@@ -384,6 +384,69 @@ class TestPlanCommands(unittest.TestCase):
         # the archive lands in the common git dir (worktree-safe), not root
         self.assertTrue(list((root / ".git").glob(".todo-*.tar.gz")))
 
+    # --- status of an archived plan (111-SC-3) ---
+
+    def test_status_reports_archived_plan(self) -> None:
+        # claim: 111-SC-3/3/test_status_reports_archived_plan
+        # claim text: plan.py status in the workspace that owns the archive
+        #   exits 0 and reports the archived plan path and Remaining open: 0
+        # scenario: Scenario: archived plan status is reported for the same
+        #   workspace — Given the final unit completed and plan.py archived
+        #   .todo When plan.py status runs in that workspace Then it exits
+        #   successfully And it reports the archived plan path and
+        #   `Remaining open: 0`
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        result = self.run_plan(root, "status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("archived", result.stdout)
+        self.assertIn(str(archive), result.stdout)
+        self.assertIn("Remaining open: 0", result.stdout)
+
+    def test_status_without_plan_or_marker_is_an_error(self) -> None:
+        # claim: 111-SC-3/3/test_status_without_plan_or_marker_is_an_error
+        # claim text: a workspace with neither .todo nor an archive marker
+        #   keeps the existing no-plan error on status — archived status is
+        #   never synthesized without a marker this workspace owns
+        # scenario: Scenario: no plan and no archive remains an error —
+        #   Given a workspace has neither .todo nor an archive marker When
+        #   plan.py status runs Then it exits with the existing no-plan
+        #   error
+        root = self.make_root()
+        result = self.run_plan(root, "status")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no plan to work on", result.stderr)
+
+    def test_status_does_not_claim_another_workspaces_archive(self) -> None:
+        # claim: 111-SC-3/3/test_status_does_not_claim_another_workspaces_archive
+        # claim text: an archive in the shared common git dir belonging to
+        #   another workspace is never claimed by this workspace's status —
+        #   the marker is keyed by the resolved workspace path
+        # scenario: Scenario: an archive from another workspace is not
+        #   claimed — Given an archive exists in the shared common git dir
+        #   for another workspace And this workspace has no active plan or
+        #   archive marker When plan.py status runs in this workspace Then
+        #   it reports the existing no-plan error And it does not report
+        #   the other workspace's archive
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        archives = list((root / ".git").glob(".todo-*.tar.gz"))
+        self.assertEqual(len(archives), 1)
+        # a different workspace of the same repo: its own git dir via a
+        # separate root, but the archive tarball is present in the shared
+        # common dir with no marker for this workspace
+        other = self.make_root()
+        shutil.copy(archives[0], other / ".git" / archives[0].name)
+        result = self.run_plan(other, "status")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no plan to work on", result.stderr)
+        self.assertNotIn(str(archives[0]), result.stdout)
+
     def test_archive_treats_cancelled_as_terminal(self) -> None:
         root = self.make_root()
         self.init(root)

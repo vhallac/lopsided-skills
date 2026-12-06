@@ -230,6 +230,10 @@ When this skill activates:
 1. Check if `.todo/task_plan.md` exists.
 2. **Exists → resume.** Run `plan.py status <root>` and read `findings.md`.
    Report: "Resuming plan — N units remaining." Do not create a new plan.
+   If `.todo/` is absent, `plan.py status` still distinguishes outcomes: an
+   archived-plan report means the plan is complete — do not create a new
+   plan without the user's say-so; a no-plan error means there never was
+   one here — proceed to Required First Move.
 3. **Does not exist → new plan.** Proceed to Required First Move.
 4. **User wants to abandon the current plan →** archive it first (see Plan
    Cleanup), then create a new one.
@@ -500,4 +504,6 @@ requires platform-level hooks. Instead:
   pick it up via `plan.py status`.
 
 The `.todo/` directory on disk is the durable source of truth. Any round can
-resume it with `plan.py status <root>` plus reading `findings.md`.
+resume it with `plan.py status <root>` plus reading `findings.md`. After
+archival, the same `status` command reports the archived plan and
+`Remaining open: 0` for the workspace that owns the archive.

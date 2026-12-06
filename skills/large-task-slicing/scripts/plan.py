@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -171,6 +172,33 @@ def ensure_guard(todo: Path) -> bool:
         return False
     guard.write_text(GUARD_BODY, encoding="utf-8")
     return True
+
+
+def archive_marker_path(root: Path) -> Path | None:
+    """Workspace-scoped marker recording the archive for this root.
+
+    Lives in the common git dir (excluded from git, worktree-safe) and is
+    keyed by the resolved workspace path, so no other worktree of the same
+    repo can claim this workspace's archive.
+    """
+    common = common_git_dir(root)
+    if common is None:
+        return None
+    key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+    return common / f".todo-archive-{key}.json"
+
+
+def read_archived_plan(root: Path) -> Path | None:
+    """The archive path this workspace's marker points to, if it exists."""
+    marker = archive_marker_path(root)
+    if marker is None or not marker.is_file():
+        return None
+    try:
+        name = json.loads(marker.read_text(encoding="utf-8"))["archive"]
+    except (OSError, ValueError, KeyError):
+        return None
+    archive_path = marker.parent / name
+    return archive_path if archive_path.is_file() else None
 
 
 def read_plan_text(root: Path) -> str:
@@ -631,7 +659,21 @@ def cancel(root: Path, unit_id: str, reason: str) -> str:
 
 
 def status(root: Path) -> str:
-    text = read_plan_text(root)
+    try:
+        text = read_plan_text(root)
+    except PlanError:
+        archive_path = read_archived_plan(root)
+        if archive_path is None:
+            raise
+        return "\n".join(
+            [
+                "## Plan status — archived",
+                "",
+                f"Archived plan: {archive_path}",
+                "Current: none — the plan is complete and archived",
+                "Remaining open: 0",
+            ]
+        )
     lines = text.splitlines()
     units = find_units(lines)
     name = next((line[2:] for line in lines if line.startswith("# ")), "plan")
@@ -696,6 +738,12 @@ def archive(root: Path) -> str:
     if not archive_path.is_file():
         raise PlanError("archive file was not created")
     shutil.rmtree(todo)
+    marker = archive_marker_path(root)
+    if marker is None:
+        raise PlanError("archive marker could not be written (no common git dir)")
+    marker.write_text(
+        json.dumps({"archive": archive_path.name}), encoding="utf-8"
+    )
     return f"OK: archived .todo/ to {archive_path} and removed .todo/"
 
 
