@@ -211,6 +211,20 @@ def read_plan_text(root: Path) -> str:
     return plan.read_text(encoding="utf-8")
 
 
+def read_archived_plan_text(root: Path) -> str:
+    """The plan text stored in this workspace's archive tarball."""
+    archive_path = read_archived_plan(root)
+    if archive_path is None:
+        raise PlanError(f"no archive marker for {root}")
+    with tarfile.open(archive_path, "r:gz") as tar:
+        member = tar.extractfile(f".todo/{PLAN_FILE}")
+        if member is None:
+            raise PlanError(
+                f"archived plan {archive_path} does not contain .todo/{PLAN_FILE}"
+            )
+        return member.read().decode("utf-8")
+
+
 def plan_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest() + "\n"
 
@@ -703,7 +717,20 @@ def status(root: Path) -> str:
 
 
 def history(root: Path) -> str:
-    text = read_plan_text(root)
+    header: list[str] | None = None
+    try:
+        text = read_plan_text(root)
+    except PlanError:
+        archive_path = read_archived_plan(root)
+        if archive_path is None:
+            raise
+        text = read_archived_plan_text(root)
+        header = [
+            "## Plan history — archived",
+            "",
+            f"Archived plan: {archive_path}",
+            "",
+        ]
     lines = text.splitlines()
     out: list[str] = []
     for unit in find_units(lines):
@@ -711,7 +738,10 @@ def history(root: Path) -> str:
         for event in events:
             tag = f" [{event.kind}]" if event.kind else ""
             out.append(f"{unit.id}: {event.verb} {event.timestamp}{tag}: {event.text}")
-    return "\n".join(out) if out else "(no events)"
+    body = "\n".join(out) if out else "(no events)"
+    if header is None:
+        return body
+    return "\n".join(header + [body])
 
 
 def archive(root: Path) -> str:
@@ -737,18 +767,26 @@ def archive(root: Path) -> str:
         tar.add(todo, arcname=".todo")
     if not archive_path.is_file():
         raise PlanError("archive file was not created")
-    shutil.rmtree(todo)
     marker = archive_marker_path(root)
     if marker is None:
         raise PlanError("archive marker could not be written (no common git dir)")
-    marker.write_text(
-        json.dumps({"archive": archive_path.name}), encoding="utf-8"
-    )
+    # The marker is the guard: it must be written atomically BEFORE .todo/ is
+    # removed, so a crash or a failed write leaves .todo/ intact.
+    tmp = marker.parent / (marker.name + ".tmp")
+    tmp.write_text(json.dumps({"archive": archive_path.name}), encoding="utf-8")
+    os.replace(tmp, marker)
+    shutil.rmtree(todo)
     return f"OK: archived .todo/ to {archive_path} and removed .todo/"
 
 
 def print_validation(root: Path) -> int:
-    text = read_plan_text(root)
+    try:
+        text = read_plan_text(root)
+    except PlanError:
+        archive_path = read_archived_plan(root)
+        if archive_path is None:
+            raise
+        text = read_archived_plan_text(root)
     result = validate_text(text)
     todo, _plan = plan_paths(root)
     state = todo / STATE_FILE
