@@ -182,9 +182,9 @@ Commands:
 | `block <unit> <root> --kind <code\|test\|mechanical\|requirement> --reason <why>` | Mark blocked with a failure classification. |
 | `cancel <unit> <root> --reason <why>` | Abandon an unfinished unit. Text preserved; reason appended. Refuses a done unit. |
 | `status <root>` | The projection to read each loop: current unit + contract, and open/done/blocked/cancelled buckets. |
-| `history <root>` | The provenance trail — every event with its timestamp. |
+| `history <root>` | The provenance trail — every event with its timestamp. Works on the archived plan too (after archiving, reports the archive path first). |
 | `archive <root>` | Archive and remove `.todo/`. Refuses unless every unit is done or cancelled. |
-| `validate <root>` | Check plan structure and report the ticket state. |
+| `validate <root>` | Check plan structure and report the ticket state. Works on the archived plan too. |
 | `re-ticket <root>` | Repair: re-bless the current plan as the ticketed state. |
 
 ### Operation: Repair a refused command
@@ -433,7 +433,9 @@ completes but the automatic archive is skipped (the archive cannot be undone).
 `plan.py archive <project-root>` remains available as a manual command, and to
 abort a plan with user consent — do not silently delete findings.
 
-The archive stays as a local record — it is not committed.
+The archive stays as a local record — it is not committed. `status`, `history`,
+and `validate` keep working after archiving: they read the archived plan for
+the workspace that owns the archive.
 
 ---
 
