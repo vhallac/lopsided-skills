@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -447,6 +448,57 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("no plan to work on", result.stderr)
         self.assertNotIn(str(archives[0]), result.stdout)
 
+    def test_history_reports_archived_plan(self) -> None:
+        # claim: issue-112-SC-1/history-reports-archived-plan/test_history_reports_archived_plan
+        # claim text: plan.py history in the workspace that owns the archive
+        #   exits 0, reports the archived plan path, and shows the archived
+        #   plan's event lines unchanged
+        # scenario: Scenario: history reads the archived plan — Given the
+        #   plan was completed and archived with a recorded event When
+        #   plan.py history runs in that workspace Then it exits
+        #   successfully And it reports the archived plan path And it shows
+        #   the recorded event line
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        result = self.run_plan(root, "history")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("## Plan history — archived", result.stdout)
+        self.assertIn(str(archive), result.stdout)
+        self.assertIn("unit-001: done", result.stdout)
+
+    def test_history_without_plan_or_marker_is_an_error(self) -> None:
+        # claim: issue-112-SC-1/history-reports-archived-plan/test_history_without_plan_or_marker_is_an_error
+        # claim text: a workspace with neither .todo nor an archive marker
+        #   keeps the existing no-plan error on history — archived history
+        #   is never synthesized without a marker this workspace owns
+        # scenario: Scenario: no plan and no archive remains an error on
+        #   history — Given a workspace has neither .todo nor an archive
+        #   marker When plan.py history runs Then it exits with the
+        #   existing no-plan error
+        root = self.make_root()
+        result = self.run_plan(root, "history")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no plan to work on", result.stderr)
+
+    def test_validate_reports_archived_plan(self) -> None:
+        # claim: issue-112-SC-2/validate-works-after-archive/test_validate_reports_archived_plan
+        # claim text: plan.py validate in the workspace that owns the
+        #   archive exits 0 and validates the archived plan
+        # scenario: Scenario: validate reads the archived plan — Given the
+        #   plan was completed and archived When plan.py validate runs in
+        #   that workspace Then it exits 0 And it reports the archived
+        #   plan's unit count
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        result = self.run_plan(root, "validate")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: 1 unit(s)", result.stdout)
+
     def test_archive_treats_cancelled_as_terminal(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -454,6 +506,26 @@ class TestPlanCommands(unittest.TestCase):
         self.run_plan(root, "cancel", "unit-001", "--reason", "dropped")
         result = self.run_plan(root, "archive")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_archive_marker_failure_leaves_todo_intact(self) -> None:
+        # claim: pr108-R2.F1/marker-written-before-removal/test_archive_marker_failure_leaves_todo_intact
+        # claim text: plan.py archive writes the archive marker (the guard)
+        #   atomically BEFORE removing .todo/, so a failed marker write exits
+        #   nonzero and leaves .todo/ intact
+        # scenario: Scenario: failed marker write aborts the archive —
+        #   Given a complete plan And the archive marker path is occupied by
+        #   a directory so the marker write fails When plan.py archive runs
+        #   Then it exits nonzero And .todo/ still exists
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "cancel", "unit-001", "--reason", "dropped")
+        key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+        marker = root / ".git" / f".todo-archive-{key}.json"
+        marker.mkdir()
+        result = self.run_plan(root, "archive")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((root / ".todo").is_dir(), ".todo/ must survive a failed marker write")
 
     # --- tamper ticket / repair ---
 
