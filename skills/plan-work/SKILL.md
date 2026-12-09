@@ -236,6 +236,14 @@ comment prefix:
   Reorder-stable rule: `n` counts per kind within the feature file, assigned
   at first derivation, and is never renumbered — later claims and amendments
   take the next free number for their kind.
+  Source-element markers for non-use-case claims: `PR<n>:R<r>.F<k>` is
+  accepted as the source element marker for review-derived claims, and
+  `issue-<n>-SC-<k>` slug markers for issue-derived claims, in the same
+  amendment. That marker form is not by itself sufficient for claims — a
+  review finding is not a groomed requirement: the claim text must be
+  carried in the claim block (finding IDs do not travel), and a claim
+  sourced from a finding needs a derived use case before it can be promoted
+  to a behavioral test.
 - `claim text:` — the claim's requirement-level statement as graded in this
   step: observable outcome under stated conditions, no implementation
   vocabulary.
