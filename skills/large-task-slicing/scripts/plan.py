@@ -225,6 +225,28 @@ def read_archived_plan_text(root: Path) -> str:
         return member.read().decode("utf-8")
 
 
+def read_plan_text_or_archived(root: Path) -> tuple[str, Path | None]:
+    """The current plan text, or the archived plan text with its archive path.
+
+    Returns (text, None) for a live plan, (text, archive_path) for an archived
+    one. Raises PlanError when neither exists. A marker pointing at a missing
+    tarball and an unreadable tarball are reported as specific PlanErrors.
+    """
+    try:
+        return read_plan_text(root), None
+    except PlanError:
+        marker = archive_marker_path(root)
+        if marker is None or not marker.is_file():
+            raise
+        archive_path = read_archived_plan(root)
+        if archive_path is None:
+            raise PlanError(f"archive marker for {root} points at a missing file")
+        try:
+            return read_archived_plan_text(root), archive_path
+        except (tarfile.TarError, UnicodeDecodeError) as error:
+            raise PlanError(f"archived plan {archive_path} is unreadable: {error}")
+
+
 def plan_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest() + "\n"
 
@@ -717,14 +739,9 @@ def status(root: Path) -> str:
 
 
 def history(root: Path) -> str:
+    text, archive_path = read_plan_text_or_archived(root)
     header: list[str] | None = None
-    try:
-        text = read_plan_text(root)
-    except PlanError:
-        archive_path = read_archived_plan(root)
-        if archive_path is None:
-            raise
-        text = read_archived_plan_text(root)
+    if archive_path is not None:
         header = [
             "## Plan history — archived",
             "",
@@ -780,13 +797,7 @@ def archive(root: Path) -> str:
 
 
 def print_validation(root: Path) -> int:
-    try:
-        text = read_plan_text(root)
-    except PlanError:
-        archive_path = read_archived_plan(root)
-        if archive_path is None:
-            raise
-        text = read_archived_plan_text(root)
+    text, _archive_path = read_plan_text_or_archived(root)
     result = validate_text(text)
     todo, _plan = plan_paths(root)
     state = todo / STATE_FILE
