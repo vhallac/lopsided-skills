@@ -462,7 +462,7 @@ problem. (The step-1 small path is the only direct-action route.)
 
 A unit's `output` is a published claim other units consume. When an amendment
 touches any unit's `output`, enumerate its consumers before amending:
-`plan.py consumers <unit> <root>` lists open units whose contract text
+`plan.py consumers <unit> <root>` lists non-terminal (open or blocked) units whose contract text
 references that unit's id or label. The command checks; the planner enumerates
 — semantic references can be missed by token matching, so an empty result does
 not prove there are none.
