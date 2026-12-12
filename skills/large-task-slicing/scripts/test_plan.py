@@ -448,6 +448,67 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("no plan to work on", result.stderr)
         self.assertNotIn(str(archives[0]), result.stdout)
 
+    def test_status_missing_tarball_with_marker_is_an_error(self) -> None:
+        # claim: pr108-R4.F1/PR108:R4.F1/test_status_missing_tarball_with_marker_is_an_error
+        # claim text: a marker that points at a missing archive file
+        #   produces the specific missing-file error on status, not the
+        #   generic no-plan error
+        # scenario: Scenario: marker without its tarball on status — Given
+        #   the plan was completed and archived And the archive tarball is
+        #   deleted while the marker remains When plan.py status runs Then
+        #   it exits nonzero And stderr contains the missing-file error
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        archive.unlink()
+        result = self.run_plan(root, "status")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("archive marker for", result.stderr)
+        self.assertIn("points at a missing file", result.stderr)
+
+    def test_status_corrupt_marker_is_an_error(self) -> None:
+        # claim: pr108-R4.F4/PR108:R4.F4/test_status_corrupt_marker_is_an_error
+        # claim text: an archive marker that exists but cannot be parsed
+        #   produces the specific unparseable-marker error on status, not
+        #   the generic no-plan error
+        # scenario: Scenario: unparseable marker on status — Given the plan
+        #   was completed and archived And the archive marker is then
+        #   overwritten with garbage bytes When plan.py status runs Then it
+        #   exits nonzero And stderr contains the unparseable-marker error
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+        marker = root / ".git" / f".todo-archive-{key}.json"
+        marker.write_text("garbage-not-json", encoding="utf-8")
+        result = self.run_plan(root, "status")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is unparseable", result.stderr)
+
+    def test_history_corrupt_marker_is_an_error(self) -> None:
+        # claim: pr108-R4.F4/PR108:R4.F4/test_history_corrupt_marker_is_an_error
+        # claim text: an archive marker that exists but cannot be parsed
+        #   produces the specific unparseable-marker error on history, not
+        #   the generic no-plan error
+        # scenario: Scenario: unparseable marker on history — Given the
+        #   plan was completed and archived And the archive marker is then
+        #   overwritten with garbage bytes When plan.py history runs Then
+        #   it exits nonzero And stderr contains the unparseable-marker
+        #   error
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+        marker = root / ".git" / f".todo-archive-{key}.json"
+        marker.write_text("garbage-not-json", encoding="utf-8")
+        result = self.run_plan(root, "history")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is unparseable", result.stderr)
+
     def test_history_reports_archived_plan(self) -> None:
         # claim: issue-112-SC-1/history-reports-archived-plan/test_history_reports_archived_plan
         # claim text: plan.py history in the workspace that owns the archive
@@ -484,7 +545,7 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("no plan to work on", result.stderr)
 
     def test_history_corrupt_archive_is_an_error(self) -> None:
-        # claim: pr108-R3.F1/unreadable-archive-is-reported/test_history_corrupt_archive_is_an_error
+        # claim: pr108-R3.F1/PR108:R3.F1/test_history_corrupt_archive_is_an_error
         # claim text: a corrupted archive tarball produces a specific
         #   PlanError ("archived plan <path> is unreadable") on history,
         #   not a raw traceback
@@ -505,7 +566,7 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn(str(archive), result.stderr)
 
     def test_validate_corrupt_archive_is_an_error(self) -> None:
-        # claim: pr108-R3.F1/unreadable-archive-is-reported/test_validate_corrupt_archive_is_an_error
+        # claim: pr108-R3.F1/PR108:R3.F1/test_validate_corrupt_archive_is_an_error
         # claim text: a corrupted archive tarball produces the same specific
         #   error and exit 1 on validate, not a raw traceback
         # scenario: Scenario: corrupt archive on validate — Given the plan
@@ -525,7 +586,7 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn(str(archive), result.stderr)
 
     def test_missing_tarball_with_marker_is_an_error(self) -> None:
-        # claim: pr108-R3.F4/missing-tarball-is-reported/test_missing_tarball_with_marker_is_an_error
+        # claim: pr108-R3.F4/PR108:R3.F4/test_missing_tarball_with_marker_is_an_error
         # claim text: a marker that points at a missing archive file
         #   produces the specific error ("archive marker for <root> points
         #   at a missing file"), not the generic no-plan error
