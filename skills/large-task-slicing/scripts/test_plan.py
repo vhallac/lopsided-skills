@@ -755,7 +755,7 @@ class TestPlanCommands(unittest.TestCase):
 
     # --- archive location (issue-98) ---
 
-    # claim: issue-98-GUAR/no-archive-under-git/test_complete_of_last_unit_archives_automatically
+    # claim: issue-98-GUAR/no-archive-under-git/test_archive_never_lands_under_git_dir
     # claim text: completing the last unit never writes an archive tarball under .git/ — the implementation uses git for discovery only (issue #98 fix items 1–2)
     # scenario: Scenario: no archive under .git/ — When completion archives .todo/ on the final unit Then no file matching .todo-*.tar.gz exists anywhere under .git/
     def test_archive_never_lands_under_git_dir(self) -> None:
