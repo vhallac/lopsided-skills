@@ -217,20 +217,18 @@ exactly three fields; multi-line field values continue with the same
 comment prefix:
 
 - `claim:` — the claim id. Stable, repo-scoped, reorder-stable; it extends
-  the element-id format discussed in issue #39 with a test-scoped claim
-  component. Three `/`-joined components:
+  the element-id format with a test-scoped claim component. Three `/`-joined components:
   1. the repo-scoped claim id as defined in the `behavioral-test-writing`
      traceability-report columns table (`<feature-file>-SC-n`, `-EXT-n`,
      `-BR-n`, `-DATA-n`, `-GUAR`);
   2. the element-id — the source use-case element's groomed marker: the step
      number for a main-success step, `E<n>` for an extension, `BVR-n` for a
      business rule, `DATA-n` for a data requirement, `GUAR` for the
-     stakeholder guarantee (the format #39 found missing upstream is pinned
-     here, cross-referencing #39);
+     stakeholder guarantee (the format missing upstream is pinned here);
   3. the test name — the test-scoped claim component naming the test the
      block sits on; it is mandatory. The claim → test link is verifiable by
      grep alone, not by positional inference, and cannot drift the way
-     ordinal test names did (issue #45 evidence). The review mapping key
+     ordinal test names did. The review mapping key
      remains `claim-id[/enumeration-id]` (components 1–2); the test-name
      component is claim-block-specific and does not change that key.
   Reorder-stable rule: `n` counts per kind within the feature file, assigned

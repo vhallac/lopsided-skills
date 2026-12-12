@@ -112,7 +112,7 @@ Verification is part of the work item, not a follow-up task.
 - **The append tool is referenced by name only.** This skill does not
   embed, restate, or depend on the append tool's implementation; it only names
   it where declined wishes must be recorded.
-- **Isolated-context walking (issue #12) is postponed.** The write loop runs
+- **Isolated-context walking is postponed.** The write loop runs
   the contract walk in the writing context; the only trace of the isolated
   variant is the dormant extension 2.b. No runtime dependency on the
   isolated-context skill exists in this section.
