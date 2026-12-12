@@ -81,8 +81,8 @@ skills/worktree-management/scripts/worktree.sh release <repo-root> <stream> [<br
 Plan → workspace created (create/attach) → plan lives in the worktree
 (`plan.py init <worktree-root>`) → units execute in the worktree → tail unit
 pushes + PRs → user merges → `plan.py archive` (removes `.todo/`; the tarball
-lands in the shared git dir, safe from worktree removal) → `release` the
-worktree. The main checkout hosts no plans; it is the
+lands in the main worktree's `.todo-archive/`, safe from worktree removal) →
+`release` the worktree. The main checkout hosts no plans; it is the
 review/merge surface.
 
 Parallel streams are just: one worktree per stream, each with at most one
