@@ -332,6 +332,8 @@ The MR and implementation verdicts follow from the findings, not from judgment:
 | Minor | approve with follow-ups | satisfied |
 | Observation, or none | approve | satisfied |
 
+The reconciliation verdict has its own derivation, not the table above: reconciliation is **aligned** when the highest severity among findings is Observation or none and no prior-fix decision remains unresolved, and **divergent** otherwise. "Approve", "approve with follow-ups" and "request changes" are MR verdicts and are never reconciliation verdicts.
+
 ### Claim coverage blocks the verdict (first review only)
 
 In the first review, the verdict cannot pass while any extracted new claim is unmapped. The presence check's insufficient-testing findings are **blocking**: if any new claim has neither a mapped test/scenario nor an accepted waiver, the MR verdict cannot be approve (or approve with follow-ups) and the implementation verdict cannot be satisfied. The verdict row of the mapping table above is applied only to the remaining findings once no unmapped claim stands in the way.
@@ -355,6 +357,6 @@ If the verdict seems wrong for the findings, the severity is what needs revisiti
 
 Section headings and summary lines must match the verdict. The reviewer reports findings and severities; what the author must change is decided by the operator at publication (see the publish-review skill), so do not label findings "required" or "changes required".
 
-Reconciliation has exactly two verdict states. **Aligned** means the work item, code, tests, documentation, and decisions agree on all material claims. Anything else is **divergent** — partial alignment is divergent with only Minor findings. Express how far the artifacts have drifted through finding severities, not through a third verdict state.
+Reconciliation has exactly two verdict states — severity headlines and summary lines use aligned/divergent only. **Aligned** means the work item, code, tests, documentation, and decisions agree on all material claims. Anything else is **divergent** — partial alignment is divergent with only Minor findings. Express how far the artifacts have drifted through finding severities, not through a third verdict state.
 
 Do not invent findings. If an area has no finding, state what was checked, which falsification attempts were made, and why the evidence is sufficient.
