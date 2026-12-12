@@ -666,12 +666,14 @@ def reference_tokens(unit_id: str, label: str) -> list[str]:
 
 
 def consumers(root: Path, unit_id: str) -> tuple[int, str]:
-    """List open units whose contract text references unit_id or its label.
+    """List non-terminal units whose contract text references unit_id or its label.
 
-    Returns (exit_code, message). Exits nonzero when no open unit consumes the
-    named unit, so an amendment procedure can treat it as drift-or-abandon signal.
-    Matching is a case-sensitive token search over each open unit's input/scope/
-    output/verify text; the target unit and non-open units never count.
+    Returns (exit_code, message). Exits nonzero when no non-terminal unit consumes
+    the named unit, so an amendment procedure can treat it as drift-or-abandon
+    signal. Matching is a case-sensitive substring containment search over each
+    unit's input/scope/output/verify text; the target unit and terminal units
+    (done/cancelled) never count — blocked units do count, since they are
+    non-terminal and will resume to consume the amended output.
     """
     text = read_plan_text(root)
     lines = text.splitlines()
@@ -679,7 +681,7 @@ def consumers(root: Path, unit_id: str) -> tuple[int, str]:
     tokens = reference_tokens(unit.id, unit.label)
     hits: list[tuple[Unit, str]] = []
     for other in find_units(lines):
-        if other.id == unit_id or other.state != STATE_OPEN:
+        if other.id == unit_id or other.state in (STATE_DONE, STATE_CANCELLED):
             continue
         contract, _events = parse_subitems(lines, other)
         for key in CONTRACT_KEYS:
@@ -689,7 +691,7 @@ def consumers(root: Path, unit_id: str) -> tuple[int, str]:
                 break
     if not hits:
         return 1, (
-            f"no open unit references {unit_id} by id or label — either no amendment "
+            f"no non-terminal unit references {unit_id} by id or label — either no amendment "
             "was needed or consumers exist only under other wording; enumerate them "
             "explicitly before amending (see plan-work's amendment procedure)"
         )

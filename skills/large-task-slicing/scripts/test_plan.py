@@ -432,6 +432,20 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("unit-002", result.stdout)
         self.assertIn("matched token: 'Do the thing'", result.stdout)
 
+    def test_consumers_lists_blocked_units(self) -> None:
+        # A blocked unit is non-terminal: it will resume and consume the amended
+        # output, so the amendment check must surface it (R1.F3 boundary case).
+        root = self.make_root()
+        self.init(root)
+        self.add_contract_unit(root, "unit-001", input_text="upstream work")
+        self.add_contract_unit(root, "unit-002", input_text="reads deliverable-001-alpha")
+        blocked = self.run_plan(root, "block", "unit-002", "--kind", "code", "--reason", "waiting")
+        self.assertEqual(blocked.returncode, 0, blocked.stderr)
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unit-002", result.stdout)
+        self.assertIn("referenced via input", result.stdout)
+
     def test_consumers_skips_done_units(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -440,9 +454,9 @@ class TestPlanCommands(unittest.TestCase):
         done = self.run_plan(root, "complete", "unit-002", "--evidence", "ok", "--no-archive")
         self.assertEqual(done.returncode, 0, done.stderr)
         result = self.run_plan(root, "consumers", "unit-002")
-        # unit-002 is terminal now; no open consumer remains.
+        # unit-002 is terminal now; no non-terminal consumer remains.
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no open unit references unit-002", result.stderr + result.stdout)
+        self.assertIn("no non-terminal unit references unit-002", result.stderr + result.stdout)
 
     def test_consumers_exits_nonzero_with_guidance_when_no_consumers(self) -> None:
         root = self.make_root()
@@ -451,7 +465,7 @@ class TestPlanCommands(unittest.TestCase):
         result = self.run_plan(root, "consumers", "unit-001")
         self.assertNotEqual(result.returncode, 0)
         message = result.stdout + result.stderr
-        self.assertIn("no open unit references unit-001", message)
+        self.assertIn("no non-terminal unit references unit-001", message)
         self.assertIn("enumerate them explicitly", message)
 
     def test_consumers_rejects_unknown_unit(self) -> None:
