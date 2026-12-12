@@ -83,6 +83,11 @@ scenario could fail. Per claim shape:
 - **Extensions** → scenarios whose `Then` states what the **actor observes**
   (message, state, next permitted action), never what the system does
   internally.
+- **Concurrent-invocation extensions** → an interleaving scenario: a claim
+  sourced from a concurrent-invocation extension (the use case runs while
+  another actor's run is in progress) yields a scenario where the second
+  occurrence is observable — the concurrent second occurrence is the same
+  falsifier the cardinality N=1 rule already uses. Traceability is unchanged.
 
 A rewrite is falsifiable only if some observable outcome would make it fail.
 
