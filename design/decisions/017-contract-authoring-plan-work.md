@@ -20,7 +20,7 @@ and the mechanical surface (`plan.py`) is shared by both skills.
   task-type-agnostic. Drift-detection procedure text therefore lives in
   plan-work's SKILL.md, not in large-task-slicing's.
 - **The checkable surface is mechanical and skill-neutral.** A new
-  `plan.py consumers <root> <unit-id>` command enumerates open units whose
+  `plan.py consumers <unit-id> <root>` command enumerates open units whose
   `input`/`verify`/`scope` text references another unit's id or label. It is a
   generic query over the plan file — it encodes no task-type knowledge, so
   adding it does not touch large-task-slicing's wording. The planner's

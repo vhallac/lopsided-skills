@@ -183,6 +183,7 @@ Commands:
 | `cancel <unit> <root> --reason <why>` | Abandon an unfinished unit. Text preserved; reason appended. Refuses a done unit. |
 | `status <root>` | The projection to read each loop: current unit + contract, and open/done/blocked/cancelled buckets. |
 | `history <root>` | The provenance trail — every event with its timestamp. |
+| `consumers <unit> <root>` | Read-only query: open units whose contract text references the named unit's id or label. Nonzero exit with guidance when none found. Used by procedural amendment checks, not by executor code. |
 | `archive <root>` | Archive and remove `.todo/`. Refuses unless every unit is done or cancelled. |
 | `validate <root>` | Check plan structure and report the ticket state. |
 | `re-ticket <root>` | Repair: re-bless the current plan as the ticketed state. |
