@@ -53,6 +53,41 @@ class TestPlanCommands(unittest.TestCase):
             *extra,
         )
 
+    def add_contract_unit(self, root: Path, unit_id: str, *, input_text: str,
+                          scope: str = "the change", output: str = "out.md",
+                          verify: str = "test -f out.md") -> subprocess.CompletedProcess[str]:
+        """Add a unit then bless its contract text via re-ticket."""
+        # Token-distinct label (never a substring of another unit's contract).
+        label = f"deliverable-{unit_id.rsplit('-', 1)[-1]}-alpha"
+        result = self.add_unit(root, label)
+        assert result.returncode == 0, result.stderr
+        # add-unit appends at the tail with fixed contract text; overwrite the
+        # target unit's contract by hand and re-bless it (tests only).
+        todo = root / ".todo"
+        plan = todo / "task_plan.md"
+        text = plan.read_text(encoding="utf-8")
+        marker = f"{unit_id} —"
+        header_idx = next(i for i, line in enumerate(text.splitlines()) if marker in line)
+        lines = text.splitlines()
+        end = len(lines)
+        for i in range(header_idx + 1, len(lines)):
+            if lines[i].startswith("- ["):
+                end = i
+                break
+        new_lines = [
+            f"- [ ] {unit_id} — {label}",
+            f"  - input: {input_text}",
+            f"  - scope: {scope}",
+            f"  - output: {output}",
+            f"  - verify: {verify}",
+            f"  - added 2026-01-01T00:00:00Z: appended at tail",
+        ]
+        lines[header_idx:end] = new_lines
+        plan.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        rebless = self.run_plan(root, "re-ticket")
+        assert rebless.returncode == 0, rebless.stderr
+        return rebless
+
     def plan_text(self, root: Path) -> str:
         return (root / ".todo" / "task_plan.md").read_text(encoding="utf-8")
 
@@ -361,6 +396,85 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("unit-001: added", hist)
         self.assertIn("unit-001: done", hist)
         self.assertLess(hist.index("added"), hist.index("done"))
+
+    # --- consumers ---
+
+    def test_consumers_lists_open_units_referencing_target(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        # unit-001's label is deliverable-001-alpha; consumers must reference
+        # that token (id or label) for the match to fire.
+        self.add_contract_unit(root, "unit-001", input_text="upstream work")
+        self.add_contract_unit(root, "unit-002", input_text="nothing relevant here")
+        self.add_contract_unit(
+            root, "unit-003",
+            input_text="consumes deliverable-001-alpha as its starting point",
+            verify="pytest test_deliverable.py",
+        )
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unit-003", result.stdout)
+        self.assertIn("referenced via input", result.stdout)
+        self.assertNotIn("unit-002", result.stdout)
+        self.assertNotIn("unit-001 —", result.stdout)
+
+    def test_consumers_matches_label_token(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        # unit-001 keeps the default add-unit contract: label "Do the thing".
+        # A later unit references the label (not the id) in its input.
+        # unit-001 keeps add-unit defaults: label "Do the thing". Consumers may
+        # reference the label instead of the id.
+        self.add_unit(root)
+        self.add_contract_unit(root, "unit-002", input_text="reads Do the thing output")
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unit-002", result.stdout)
+        self.assertIn("matched token: 'Do the thing'", result.stdout)
+
+    def test_consumers_skips_done_units(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        self.add_contract_unit(root, "unit-001", input_text="upstream deliverable.md")
+        self.add_contract_unit(root, "unit-002", input_text="reads deliverable.md")
+        done = self.run_plan(root, "complete", "unit-002", "--evidence", "ok", "--no-archive")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = self.run_plan(root, "consumers", "unit-002")
+        # unit-002 is terminal now; no open consumer remains.
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no open unit references unit-002", result.stderr + result.stdout)
+
+    def test_consumers_exits_nonzero_with_guidance_when_no_consumers(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        self.add_contract_unit(root, "unit-001", input_text="nothing refers to this")
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertNotEqual(result.returncode, 0)
+        message = result.stdout + result.stderr
+        self.assertIn("no open unit references unit-001", message)
+        self.assertIn("enumerate them explicitly", message)
+
+    def test_consumers_rejects_unknown_unit(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        result = self.run_plan(root, "consumers", "unit-999")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no unit unit-999", result.stderr)
+
+    def test_consumers_does_not_change_existing_semantics(self) -> None:
+        # R5: add/cancel/archive behaviour is untouched around the new command.
+        root = self.make_root()
+        self.init(root)
+        first = self.add_unit(root, "First")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self.add_unit(root, "Second")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        cancelled = self.run_plan(root, "cancel", "unit-002", "--reason", "dropped")
+        self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
+        finished = self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        self.assertEqual(finished.returncode, 0, finished.stderr)
+        self.assertIn("archived", finished.stdout)
+        self.assertFalse((root / ".todo" / "task_plan.md").exists())
 
     # --- archive ---
 
