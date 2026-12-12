@@ -821,7 +821,7 @@ def main() -> int:
 
     consumers_parser = commands.add_parser(
         "consumers",
-        help="list open units whose contract text references another unit (id or label); "
+        help="list non-terminal (open or blocked) units whose contract text references another unit (id or label); "
              "exits nonzero when none found",
     )
     # Same positional order as complete/block/cancel (`unit root`): the test
