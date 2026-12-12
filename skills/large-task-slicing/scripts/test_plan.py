@@ -399,6 +399,9 @@ class TestPlanCommands(unittest.TestCase):
 
     # --- consumers ---
 
+    # claim: gh-58-SC-1/consumers-enumerates-non-terminal-referencing-units/test_consumers_lists_open_units_referencing_target
+    # claim text: consumers lists every non-terminal unit whose contract references the target's id or label, with the contract field and matched token it referenced via; done/cancelled units are never listed
+    # scenario: Scenario: SC-1 consumers enumerates non-terminal referencing units — Given a plan with a target unit and later units referencing its id or label And some of those units are done or cancelled And one referencing unit is blocked When consumers is run on the target unit Then every non-terminal referencing unit is listed, with the contract field and the matched token it referenced via And done and cancelled units are not listed
     def test_consumers_lists_open_units_referencing_target(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -418,6 +421,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertNotIn("unit-002", result.stdout)
         self.assertNotIn("unit-001 —", result.stdout)
 
+    # claim: gh-58-SC-1/consumers-enumerates-non-terminal-referencing-units/test_consumers_matches_label_token
+    # claim text: a consumer referencing the target's label (not its id) in its contract is enumerated, with the label reported as the matched token
+    # scenario: Scenario: SC-1 consumers enumerates non-terminal referencing units — Given a plan with a target unit and later units referencing its id or label And some of those units are done or cancelled And one referencing unit is blocked When consumers is run on the target unit Then every non-terminal referencing unit is listed, with the contract field and the matched token it referenced via And done and cancelled units are not listed
     def test_consumers_matches_label_token(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -430,6 +436,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("unit-002", result.stdout)
         self.assertIn("matched token: 'Do the thing'", result.stdout)
 
+    # claim: gh-58-BVR-1/consumers-never-counts-target-or-terminal/test_consumers_lists_blocked_units
+    # claim text: a blocked consumer is enumerated (non-terminal); the target unit itself and terminal (done/cancelled) units are never counted
+    # scenario: Scenario: BVR-1 consumers never counts the target or terminal units — Given a plan whose only referencing unit is done, cancelled, or the target When consumers is run on the target Then the command exits nonzero with the guidance message And no unit is listed
     def test_consumers_lists_blocked_units(self) -> None:
         # A blocked unit is non-terminal: it will resume and consume the amended
         # output, so the amendment check must surface it (R1.F3 boundary case).
@@ -444,6 +453,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("unit-002", result.stdout)
         self.assertIn("referenced via input", result.stdout)
 
+    # claim: gh-58-BVR-1/consumers-never-counts-target-or-terminal/test_consumers_skips_done_units
+    # claim text: a done (terminal) unit never appears in the enumeration; when only terminal consumers remain the command exits nonzero
+    # scenario: Scenario: BVR-1 consumers never counts the target or terminal units — Given a plan whose only referencing unit is done, cancelled, or the target When consumers is run on the target Then the command exits nonzero with the guidance message And no unit is listed
     def test_consumers_skips_done_units(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -456,6 +468,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no non-terminal unit references unit-002", result.stderr + result.stdout)
 
+    # claim: gh-58-EXT-1/no-non-terminal-consumer-exits-nonzero-with-guidance/test_consumers_exits_nonzero_with_guidance_when_no_consumers
+    # claim text: when no non-terminal unit references the target, consumers exits nonzero with guidance to enumerate consumers explicitly before amending
+    # scenario: Scenario: EXT-1 no non-terminal consumer exits nonzero with guidance — Given a plan with a unit no other unit references When consumers is run on that unit Then the command exits nonzero with guidance to enumerate consumers explicitly before amending
     def test_consumers_exits_nonzero_with_guidance_when_no_consumers(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -466,6 +481,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("no non-terminal unit references unit-001", message)
         self.assertIn("enumerate them explicitly", message)
 
+    # claim: gh-58-EXT-2/unknown-unit-is-an-error/test_consumers_rejects_unknown_unit
+    # claim text: an unknown unit id is an error saying the unit does not exist in the plan
+    # scenario: Scenario: EXT-2 unknown unit is an error — Given a plan with no unit of the given id When consumers is run with that unknown unit id Then the command errors saying the unit does not exist in the plan
     def test_consumers_rejects_unknown_unit(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -473,6 +491,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no unit unit-999", result.stderr)
 
+    # claim: gh-58-EXT-3/existing-plan-py-semantics-are-unchanged/test_consumers_does_not_change_existing_semantics
+    # claim text: add/cancel/complete/archive behaviour is exactly as before around the new consumers command
+    # scenario: Scenario: EXT-3 existing plan.py semantics are unchanged — Given a plan with add/cancel/complete/archive behaviour When the consumers command is introduced Then add, cancel, complete, archive behave exactly as before
     def test_consumers_does_not_change_existing_semantics(self) -> None:
         # R5: add/cancel/archive behaviour is untouched around the new command.
         root = self.make_root()
