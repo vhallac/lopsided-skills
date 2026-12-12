@@ -458,12 +458,28 @@ Then stop. MUST NOT implement any unit before the user approves the plan —
 the failure this skill exists to prevent is a fast agent solving the wrong
 problem. (The step-1 small path is the only direct-action route.)
 
+### Amendment-time contract check (execution)
+
+A unit's `output` is a published claim other units consume. When an amendment
+touches any unit's `output`, enumerate its consumers before amending:
+`plan.py consumers <unit> <root>` lists open units whose contract text
+references that unit's id or label. The command checks; the planner enumerates
+— semantic references can be missed by token matching, so an empty result does
+not prove there are none.
+
+Within the same amendment, for every consumer found: either cancel + add-unit
+that consumer with its `input` / `verify` aligned to the new output, or record
+an explicit re-confirmation per consumer in `.todo/progress.md`. Both are done
+as ordinary amendments through the Plan Amendments mechanics of
+large-task-slicing — one `cancel` + one `add-unit` each, never a rewrite of
+existing unit text.
+
 ## Step 5 — Execute under large-task-slicing
 
 After approval, run large-task-slicing's execution loop with the Gating Rules
-below. Default stop rule: exactly 1 unit per fresh session/round — report,
-then stop. Log every unit in `.todo/progress.md` with verification output
-verbatim.
+below and the Amendment-time contract check above. Default stop rule: exactly
+1 unit per fresh session/round — report, then stop. Log every unit in
+`.todo/progress.md` with verification output verbatim.
 
 ## Gating Rules (both paths)
 
