@@ -188,15 +188,26 @@ def archive_marker_path(root: Path) -> Path | None:
     return common / f".todo-archive-{key}.json"
 
 
+class UnparseableMarkerError(Exception):
+    """The workspace's archive marker exists but cannot be parsed."""
+
+
 def read_archived_plan(root: Path) -> Path | None:
-    """The archive path this workspace's marker points to, if it exists."""
+    """The archive path this workspace's marker points to, if it exists.
+
+    Returns None when the marker is absent or its JSON parses but the
+    referenced file is missing. Raises UnparseableMarkerError when the
+    marker exists but cannot be parsed (bad JSON, unreadable file, or a
+    missing 'archive' key) — callers report it as such instead of the
+    generic no-plan error.
+    """
     marker = archive_marker_path(root)
     if marker is None or not marker.is_file():
         return None
     try:
         name = json.loads(marker.read_text(encoding="utf-8"))["archive"]
-    except (OSError, ValueError, KeyError):
-        return None
+    except (OSError, ValueError, KeyError) as error:
+        raise UnparseableMarkerError(f"archive marker for {root} is unparseable: {error}")
     archive_path = marker.parent / name
     return archive_path if archive_path.is_file() else None
 
@@ -229,8 +240,9 @@ def read_plan_text_or_archived(root: Path) -> tuple[str, Path | None]:
     """The current plan text, or the archived plan text with its archive path.
 
     Returns (text, None) for a live plan, (text, archive_path) for an archived
-    one. Raises PlanError when neither exists. A marker pointing at a missing
-    tarball and an unreadable tarball are reported as specific PlanErrors.
+    one. Raises PlanError when neither exists. A marker that cannot be parsed,
+    a marker pointing at a missing tarball, and an unreadable tarball are each
+    reported as specific PlanErrors.
     """
     try:
         return read_plan_text(root), None
@@ -238,7 +250,10 @@ def read_plan_text_or_archived(root: Path) -> tuple[str, Path | None]:
         marker = archive_marker_path(root)
         if marker is None or not marker.is_file():
             raise
-        archive_path = read_archived_plan(root)
+        try:
+            archive_path = read_archived_plan(root)
+        except UnparseableMarkerError as error:
+            raise PlanError(str(error))
         if archive_path is None:
             raise PlanError(f"archive marker for {root} points at a missing file")
         try:
@@ -695,12 +710,8 @@ def cancel(root: Path, unit_id: str, reason: str) -> str:
 
 
 def status(root: Path) -> str:
-    try:
-        text = read_plan_text(root)
-    except PlanError:
-        archive_path = read_archived_plan(root)
-        if archive_path is None:
-            raise
+    text, archive_path = read_plan_text_or_archived(root)
+    if archive_path is not None:
         return "\n".join(
             [
                 "## Plan status — archived",
