@@ -234,6 +234,9 @@ class TestPlanCommands(unittest.TestCase):
         hist = self.run_plan(root, "history").stdout
         self.assertIn("line one\nline two\n\nline four", hist)
 
+    # claim: issue-98-SC-1/archive-lands-in-main-worktree-todo-archive/test_complete_of_last_unit_archives_automatically
+    # claim text: completing the last open unit archives .todo/ to <root>/.todo-archive/ (the main worktree root), and nothing lands under .git/ (issue #98 acceptance bullets 1 and 2)
+    # scenario: Scenario: archive lands in the main worktree .todo-archive/ — When complete finishes the last open plan Then .todo/ is gone and exactly one .todo-<stamp>.tar.gz archive sits in .todo-archive/ And no archive file exists under .git/
     def test_complete_of_last_unit_archives_automatically(self) -> None:
         root = self.make_root()
         self.init(root)
@@ -262,6 +265,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertEqual(arch.returncode, 0, arch.stderr)
         self.assertFalse((root / ".todo").exists())
 
+    # claim: issue-98-SC-2/non-git-fallback-to-root-archive/test_complete_last_unit_non_git_falls_back_to_root_archive
+    # claim text: outside a git repository, completing the last unit falls back to <root>/.todo-archive/ instead of failing hard (issue #98 fix item 3)
+    # scenario: Scenario: non-git fallback to the root archive — Given a project root that is not inside any git repository And its last open unit completed Then .todo/ is gone and exactly one archive tarball sits in <root>/.todo-archive/
     def test_complete_last_unit_non_git_falls_back_to_root_archive(self) -> None:
         # no git repo -> archive() falls back to <root>/.todo-archive/ (#98)
         root = Path(tempfile.mkdtemp())
@@ -389,6 +395,9 @@ class TestPlanCommands(unittest.TestCase):
         self.assertTrue(list((root / ".todo-archive").glob(".todo-*.tar.gz")))
         self.assertEqual(list((root / ".git").glob(".todo-*.tar.gz")), [])
 
+    # claim: issue-98-SC-3/archive-survives-linked-worktree-removal/test_archive_survives_linked_worktree_removal
+    # claim text: archiving from a linked worktree leaves the archive in the main worktree's .todo-archive/, and it survives `git worktree remove` (issue #98 acceptance bullet 1)
+    # scenario: Scenario: archive survives linked worktree removal — Given an open plan completed from a linked worktree Then the archive lands in the main worktree's .todo-archive/ and the linked worktree has no .todo/ After git worktree remove --force the archive still exists in the main worktree's .todo-archive/
     def test_archive_survives_linked_worktree_removal(self) -> None:
         # issue #98 acceptance: archiving from a linked worktree leaves the
         # archive in the main worktree's .todo-archive/, and it survives
@@ -410,6 +419,9 @@ class TestPlanCommands(unittest.TestCase):
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.assertEqual(len(list((main / ".todo-archive").glob(".todo-*.tar.gz"))), 1)
 
+    # claim: issue-98-DATA-1/todo-archive-added-to-git-exclude/test_archive_adds_todo_archive_to_git_exclude
+    # claim text: completing the last unit adds .todo-archive/ to the common .git/info/exclude so archives are ignored by every worktree; .todo/ stays excluded as before (issue #98 fix item 4)
+    # scenario: Scenario: .todo-archive/ joins the common exclude — Given a repository with .todo/ archived via completion of its last unit Then .git/info/exclude contains the pattern .todo-archive/ And the existing .todo pattern remains
     def test_archive_adds_todo_archive_to_git_exclude(self) -> None:
         # issue #98: .todo-archive/ is added to the common .git/info/exclude
         root = self.make_root()
@@ -740,6 +752,21 @@ class TestPlanCommands(unittest.TestCase):
         result = self.run_plan(root, "validate")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match its last event", result.stderr)
+
+    # --- archive location (issue-98) ---
+
+    # claim: issue-98-GUAR/no-archive-under-git/test_complete_of_last_unit_archives_automatically
+    # claim text: completing the last unit never writes an archive tarball under .git/ — the implementation uses git for discovery only (issue #98 fix items 1–2)
+    # scenario: Scenario: no archive under .git/ — When completion archives .todo/ on the final unit Then no file matching .todo-*.tar.gz exists anywhere under .git/
+    def test_archive_never_lands_under_git_dir(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        result = self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archives = list((root / ".todo-archive").glob(".todo-*.tar.gz"))
+        self.assertEqual(len(archives), 1)
+        self.assertEqual(list((root / ".git").glob(".todo-*.tar.gz")), [])
 
 
     # --- falsify (issue-85) ---
