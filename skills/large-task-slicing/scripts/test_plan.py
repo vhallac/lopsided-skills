@@ -470,12 +470,13 @@ class TestPlanCommands(unittest.TestCase):
 
     def test_status_does_not_claim_another_workspaces_archive(self) -> None:
         # claim: 111-SC-3/3/test_status_does_not_claim_another_workspaces_archive
-        # claim text: an archive in the shared common git dir belonging to
-        #   another workspace is never claimed by this workspace's status —
-        #   the marker is keyed by the resolved workspace path
-        # scenario: Scenario: an archive from another workspace is not
-        #   claimed — Given an archive exists in the shared common git dir
-        #   for another workspace And this workspace has no active plan or
+        # claim text: an archived plan owned by another workspace is never
+        #   claimed by this workspace's status — archives live under each
+        #   workspace root's own .todo-archive/, and the archive marker in
+        #   the common git dir is keyed by the resolved workspace path
+        # scenario: Scenario: another workspace's archive is not claimed —
+        #   Given another workspace's root holds an archived plan tarball in
+        #   its own .todo-archive/ And this workspace has no active plan or
         #   archive marker When plan.py status runs in this workspace Then
         #   it reports the existing no-plan error And it does not report
         #   the other workspace's archive
@@ -485,9 +486,9 @@ class TestPlanCommands(unittest.TestCase):
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
         archives = list((root / ".todo-archive").glob(".todo-*.tar.gz"))
         self.assertEqual(len(archives), 1)
-        # a different workspace of the same repo: its own git dir via a
-        # separate root, but the archive tarball is present in the shared
-        # common dir with no marker for this workspace
+        # a different workspace of the same repo: a separate root whose
+        # own .todo-archive/ holds an archive tarball, with no marker for
+        # this workspace
         other = self.make_root()
         other_archive_dir = other / ".todo-archive"
         other_archive_dir.mkdir()
