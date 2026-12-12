@@ -20,8 +20,9 @@ and the mechanical surface (`plan.py`) is shared by both skills.
   task-type-agnostic. Drift-detection procedure text therefore lives in
   plan-work's SKILL.md, not in large-task-slicing's.
 - **The checkable surface is mechanical and skill-neutral.** A new
-  `plan.py consumers <unit-id> <root>` command enumerates open units whose
-  `input`/`verify`/`scope` text references another unit's id or label. It is a
+  `plan.py consumers <unit-id> <root>` command enumerates non-terminal units
+  (open and blocked; done/cancelled are terminal) whose `input`/`scope`/`output`/`verify`
+  text — all `CONTRACT_KEYS` — references another unit's id or label. It is a
   generic query over the plan file — it encodes no task-type knowledge, so
   adding it does not touch large-task-slicing's wording. The planner's
   explicit enumeration of consumers remains the oracle; the command is the
@@ -40,9 +41,12 @@ and the mechanical surface (`plan.py`) is shared by both skills.
 - `plan.py` gains one read-only command; existing semantics
   (`init`/`add-unit`/`cancel`/`complete`/`archive`, append-only amendments)
   are unchanged, satisfying R5.
-- Token-match detection (id/label) can miss semantic references — accepted:
-  the procedure requires the planner to enumerate consumers explicitly, and
-  the command only checks that enumeration happened.
+- Token-match detection (id/label) is case-sensitive substring containment:
+  it can miss semantic references and can also match a token embedded in a
+  longer word (false positives), driving spurious amendments of unrelated
+  units — both directions accepted: the procedure requires the planner to
+  enumerate consumers explicitly, and the command only checks that
+  enumeration happened.
 - If future evidence shows consumer detection belongs in the slicing
   machinery itself rather than as a generic query, this decision is amended,
   not silently overridden.

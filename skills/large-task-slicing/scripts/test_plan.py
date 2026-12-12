@@ -421,8 +421,6 @@ class TestPlanCommands(unittest.TestCase):
     def test_consumers_matches_label_token(self) -> None:
         root = self.make_root()
         self.init(root)
-        # unit-001 keeps the default add-unit contract: label "Do the thing".
-        # A later unit references the label (not the id) in its input.
         # unit-001 keeps add-unit defaults: label "Do the thing". Consumers may
         # reference the label instead of the id.
         self.add_unit(root)

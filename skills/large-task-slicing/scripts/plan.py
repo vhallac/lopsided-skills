@@ -671,9 +671,9 @@ def consumers(root: Path, unit_id: str) -> tuple[int, str]:
     Returns (exit_code, message). Exits nonzero when no non-terminal unit consumes
     the named unit, so an amendment procedure can treat it as drift-or-abandon
     signal. Matching is a case-sensitive substring containment search over each
-    unit's input/scope/output/verify text; the target unit and terminal units
-    (done/cancelled) never count — blocked units do count, since they are
-    non-terminal and will resume to consume the amended output.
+    unit's input/scope/output/verify text (all CONTRACT_KEYS); the target unit
+    and terminal units (done/cancelled) never count — blocked units do count,
+    since they are non-terminal and will resume to consume the amended output.
     """
     text = read_plan_text(root)
     lines = text.splitlines()
