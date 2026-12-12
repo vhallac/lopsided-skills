@@ -296,7 +296,9 @@ reachable**, or **no interleaving exposure** — then enumerate the interleaving
 a review-time probe should confirm: check-then-act windows, read-modify-write
 pairs, torn multi-field invariants, initialization races, lost updates.
 
-Surface the result into the scope lock:
+Surface the result into the scope lock. The scope lock is amended in place:
+append each result below to the existing In scope / Open questions entries,
+then treat the amended lock as frozen again.
 
 - A concurrency risk found here goes into the scope lock (in scope, or open
   questions) together with the candidate probes for later verification (e.g.
