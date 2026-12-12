@@ -20,8 +20,8 @@ BOUNDS = "- Work unit: one unit\n- Stop rule: 1 unit per run"
 class TestPlanCommands(unittest.TestCase):
     def make_root(self) -> Path:
         root = Path(tempfile.mkdtemp())
-        # plan.py archive requires a git repo (archive lands in the common
-        # git dir), so give every test root one.
+        # give every test root a git repo so archive-location behaviour
+        # (issue #98) is exercised under git
         subprocess.run(["git", "init", "-q", str(root)], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return root
@@ -241,8 +241,9 @@ class TestPlanCommands(unittest.TestCase):
         result = self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((root / ".todo").exists())
-        archives = list((root / ".git").glob(".todo-*.tar.gz"))
+        archives = list((root / ".todo-archive").glob(".todo-*.tar.gz"))
         self.assertEqual(len(archives), 1)
+        self.assertEqual(list((root / ".git").glob(".todo-*.tar.gz")), [])
         self.assertIn("OK: archived .todo/ to", result.stdout)
         self.assertIn(str(archives[0]), result.stdout)
 
@@ -253,7 +254,7 @@ class TestPlanCommands(unittest.TestCase):
         result = self.run_plan(root, "complete", "unit-001", "--evidence", "ok", "--no-archive")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((root / ".todo").is_dir())
-        self.assertFalse(list((root / ".git").glob(".todo-*.tar.gz")))
+        self.assertFalse(list((root / ".todo-archive").glob(".todo-*.tar.gz")))
         self.assertIn("not archived", result.stdout)
         self.assertIn(str(root), result.stdout)
         # the archive command still works afterwards
@@ -261,16 +262,18 @@ class TestPlanCommands(unittest.TestCase):
         self.assertEqual(arch.returncode, 0, arch.stderr)
         self.assertFalse((root / ".todo").exists())
 
-    def test_complete_last_unit_archive_failure_degrades_to_note(self) -> None:
-        # no git repo -> archive() raises
+    def test_complete_last_unit_non_git_falls_back_to_root_archive(self) -> None:
+        # no git repo -> archive() falls back to <root>/.todo-archive/ (#98)
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         self.init(root)
         self.add_unit(root)
         result = self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("NOTE: automatic archive failed", result.stdout)
-        self.assertTrue((root / ".todo").is_dir())
+        self.assertFalse((root / ".todo").exists())
+        archives = list((root / ".todo-archive").glob(".todo-*.tar.gz"))
+        self.assertEqual(len(archives), 1)
+        self.assertIn(str(archives[0]), result.stdout)
 
     def test_complete_of_mid_plan_unit_does_not_archive(self) -> None:
         root = self.make_root()
@@ -382,8 +385,40 @@ class TestPlanCommands(unittest.TestCase):
         done = self.run_plan(root, "complete", "unit-002", "--evidence", "ok")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse((root / ".todo").exists())
-        # the archive lands in the common git dir (worktree-safe), not root
-        self.assertTrue(list((root / ".git").glob(".todo-*.tar.gz")))
+        # the archive lands in .todo-archive/ under the main worktree root (#98)
+        self.assertTrue(list((root / ".todo-archive").glob(".todo-*.tar.gz")))
+        self.assertEqual(list((root / ".git").glob(".todo-*.tar.gz")), [])
+
+    def test_archive_survives_linked_worktree_removal(self) -> None:
+        # issue #98 acceptance: archiving from a linked worktree leaves the
+        # archive in the main worktree's .todo-archive/, and it survives
+        # `git worktree remove`.
+        main = self.make_root()
+        self.init(main)
+        wt = main.parent / f"linked-{Path(tempfile.mkdtemp()).name}"
+        subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "-b", "wt-branch", str(wt)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(shutil.rmtree, main, ignore_errors=True)
+        self.init(wt)
+        self.add_unit(wt)
+        result = self.run_plan(wt, "complete", "unit-001", "--evidence", "ok")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archives = list((main / ".todo-archive").glob(".todo-*.tar.gz"))
+        self.assertEqual(len(archives), 1)
+        self.assertFalse((wt / ".todo").exists())
+        subprocess.run(["git", "-C", str(main), "worktree", "remove", "--force", str(wt)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.assertEqual(len(list((main / ".todo-archive").glob(".todo-*.tar.gz"))), 1)
+
+    def test_archive_adds_todo_archive_to_git_exclude(self) -> None:
+        # issue #98: .todo-archive/ is added to the common .git/info/exclude
+        root = self.make_root()
+        self.init(root)
+        self.add_unit(root)
+        self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        exclude = (root / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+        self.assertIn(".todo-archive/", exclude)
+        self.assertIn(".todo\n", exclude + "\n")
 
     # --- status of an archived plan (111-SC-3) ---
 
@@ -400,7 +435,7 @@ class TestPlanCommands(unittest.TestCase):
         self.init(root)
         self.add_unit(root)
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
-        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        archive = list((root / ".todo-archive").glob(".todo-*.tar.gz"))[0]
         result = self.run_plan(root, "status")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("archived", result.stdout)
@@ -436,13 +471,15 @@ class TestPlanCommands(unittest.TestCase):
         self.init(root)
         self.add_unit(root)
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
-        archives = list((root / ".git").glob(".todo-*.tar.gz"))
+        archives = list((root / ".todo-archive").glob(".todo-*.tar.gz"))
         self.assertEqual(len(archives), 1)
         # a different workspace of the same repo: its own git dir via a
         # separate root, but the archive tarball is present in the shared
         # common dir with no marker for this workspace
         other = self.make_root()
-        shutil.copy(archives[0], other / ".git" / archives[0].name)
+        other_archive_dir = other / ".todo-archive"
+        other_archive_dir.mkdir()
+        shutil.copy(archives[0], other_archive_dir / archives[0].name)
         result = self.run_plan(other, "status")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no plan to work on", result.stderr)
@@ -461,7 +498,7 @@ class TestPlanCommands(unittest.TestCase):
         self.init(root)
         self.add_unit(root)
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
-        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        archive = list((root / ".todo-archive").glob(".todo-*.tar.gz"))[0]
         archive.unlink()
         result = self.run_plan(root, "status")
         self.assertNotEqual(result.returncode, 0)
@@ -523,7 +560,7 @@ class TestPlanCommands(unittest.TestCase):
         self.init(root)
         self.add_unit(root)
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
-        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        archive = list((root / ".todo-archive").glob(".todo-*.tar.gz"))[0]
         result = self.run_plan(root, "history")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("## Plan history — archived", result.stdout)
@@ -558,7 +595,7 @@ class TestPlanCommands(unittest.TestCase):
         self.init(root)
         self.add_unit(root)
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
-        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        archive = list((root / ".todo-archive").glob(".todo-*.tar.gz"))[0]
         archive.write_bytes(b"\x00garbage-not-a-tarball\x00")
         result = self.run_plan(root, "history")
         self.assertNotEqual(result.returncode, 0)
@@ -578,7 +615,7 @@ class TestPlanCommands(unittest.TestCase):
         self.init(root)
         self.add_unit(root)
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
-        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        archive = list((root / ".todo-archive").glob(".todo-*.tar.gz"))[0]
         archive.write_bytes(b"\x00garbage-not-a-tarball\x00")
         result = self.run_plan(root, "validate")
         self.assertNotEqual(result.returncode, 0)
@@ -598,7 +635,7 @@ class TestPlanCommands(unittest.TestCase):
         self.init(root)
         self.add_unit(root)
         self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
-        archive = list((root / ".git").glob(".todo-*.tar.gz"))[0]
+        archive = list((root / ".todo-archive").glob(".todo-*.tar.gz"))[0]
         archive.unlink()
         result = self.run_plan(root, "history")
         self.assertNotEqual(result.returncode, 0)
@@ -845,8 +882,8 @@ class TestStdinAlias(unittest.TestCase):
 
     def make_root(self) -> Path:
         root = Path(tempfile.mkdtemp())
-        # plan.py archive requires a git repo (archive lands in the common
-        # git dir), so give every test root one.
+        # give every test root a git repo so archive-location behaviour
+        # (issue #98) is exercised under git
         subprocess.run(["git", "init", "-q", str(root)], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return root

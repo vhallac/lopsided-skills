@@ -208,7 +208,9 @@ def read_archived_plan(root: Path) -> Path | None:
         name = json.loads(marker.read_text(encoding="utf-8"))["archive"]
     except (OSError, ValueError, KeyError) as error:
         raise UnparseableMarkerError(f"archive marker for {root} is unparseable: {error}")
-    archive_path = marker.parent / name
+    # The recorded archive lives in .todo-archive/ (#98), not next to the
+    # marker in the git dir; absolute paths are honored as-is.
+    archive_path = Path(name) if os.path.isabs(name) else marker.parent / name
     return archive_path if archive_path.is_file() else None
 
 
@@ -481,6 +483,34 @@ def common_git_dir(root: Path) -> Path | None:
     return Path(git_common_dir)
 
 
+def main_worktree_root(root: Path) -> Path | None:
+    """The main worktree's root directory, or None when not in a git repo.
+
+    Discovery-only use (issue #98): the first `worktree` entry of
+    `git worktree list --porcelain` is the main worktree. No plan data is
+    stored under `.git/`; archives land in a visible, browsable directory.
+    """
+    if not (root / ".git").exists():
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "worktree", "list", "--porcelain"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        if line.startswith("worktree "):
+            main = line[len("worktree "):].strip()
+            return Path(main) if main else None
+    return None
+
+
 def default_branch(root: Path) -> str:
     """The repo's default branch (origin/HEAD), falling back to 'main'."""
     try:
@@ -548,7 +578,7 @@ def exclude_from_git(root: Path) -> None:
         return
     exclude = info / "exclude"
     existing = exclude.read_text(encoding="utf-8").splitlines() if exclude.is_file() else []
-    for pattern in (".todo", ".todo-*.tar.gz"):
+    for pattern in (".todo", ".todo-archive/"):
         if pattern not in existing:
             with exclude.open("a", encoding="utf-8") as handle:
                 if existing and existing[-1] != "":
@@ -783,26 +813,28 @@ def archive(root: Path) -> str:
             + ". Archive refuses unless every unit is done or cancelled."
         )
     todo, _plan = plan_paths(root)
-    common = common_git_dir(root)
-    if common is None:
-        raise PlanError(
-            f"{root} is not inside a git repository; the archive must go to the "
-            "common git dir so `git worktree remove` cannot destroy it"
-        )
+    # Durability: write into the main worktree's .todo-archive/ so `git worktree
+    # remove` of a linked worktree cannot destroy the archive (issue #98).
+    # Outside a git repo, fall back to <root>/.todo-archive/ instead of failing.
+    base = main_worktree_root(root) or root
+    archive_dir = base / ".todo-archive"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    archive_path = common / f".todo-{stamp}.tar.gz"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = archive_dir / f".todo-{stamp}.tar.gz"
     with tarfile.open(archive_path, "w:gz") as tar:
         tar.add(todo, arcname=".todo")
     if not archive_path.is_file():
         raise PlanError("archive file was not created")
     marker = archive_marker_path(root)
-    if marker is None:
-        raise PlanError("archive marker could not be written (no common git dir)")
-    # The marker is the guard: it must be written atomically BEFORE .todo/ is
-    # removed, so a crash or a failed write leaves .todo/ intact.
-    tmp = marker.parent / (marker.name + ".tmp")
-    tmp.write_text(json.dumps({"archive": archive_path.name}), encoding="utf-8")
-    os.replace(tmp, marker)
+    if marker is not None:
+        # The marker is the guard: it must be written atomically BEFORE .todo/
+        # is removed, so a crash or a failed write leaves .todo/ intact.
+        tmp = marker.parent / (marker.name + ".tmp")
+        tmp.write_text(json.dumps({"archive": str(archive_path.resolve())}), encoding="utf-8")
+        os.replace(tmp, marker)
+    # Outside a git repo there is no common git dir and no marker: the fallback
+    # archive still succeeds (#98 non-git fallback), archived-plan reporting is
+    # simply unavailable for such workspaces.
     shutil.rmtree(todo)
     return f"OK: archived .todo/ to {archive_path} and removed .todo/"
 

@@ -423,11 +423,10 @@ state.
 ## Plan Cleanup
 
 Resolving the last open unit with `plan.py complete` archives the plan
-automatically: it writes `.todo-<timestamp>.tar.gz` to the repo's common
-git dir (in a linked worktree, that is the main repo's `.git/` directory,
-not the worktree root — this keeps the archive alive when the worktree is
-removed), removes `.todo/`, and reports the archive path as part of the
-`complete` output. Completion is enforced mechanically, not by remembering to clean up.
+automatically: it writes `.todo-<timestamp>.tar.gz` into the main worktree's
+`.todo-archive/` directory, removes `.todo/`, and reports the archive path as
+part of the `complete` output. Nothing is written under `.git/`; outside a git
+repository the archive falls back to `<project-root>/.todo-archive/`. Completion is enforced mechanically, not by remembering to clean up.
 
 If the user explicitly asks to keep `.todo/` for reference, run
 `plan.py complete <unit> <project-root> --evidence ... --no-archive`: the unit
@@ -489,8 +488,7 @@ Do not claim the overall task is complete until:
       `.todo/`, so anything that must be recorded there happens in an earlier
       unit)
 - [ ] `.todo/` is gone (the final `plan.py complete` archived it automatically)
-- [ ] The archive file exists in the repo's common git dir (in a linked
-      worktree: the main repo's `.git/`, not the worktree root)
+- [ ] The archive file exists in the main worktree's `.todo-archive/`
 
 ---
 
