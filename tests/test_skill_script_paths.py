@@ -80,12 +80,14 @@ class TestSkillScriptPaths(unittest.TestCase):
     def test_script_refs_resolve_within_own_skill(self):
         violations = []
         for md in skill_md_files():
-            skill_dir = md.parent
+            # References are relative to the skill root = the folder holding SKILL.md.
+            skill_root = md.parent if md.name == "SKILL.md" else md.parent.parent
             for lineno, target in script_ref_targets(md):
-                target = target.rstrip(".,;:)`)")
-                if not (skill_dir / target).exists():
+                # target is what follows the `scripts/` prefix.
+                target = target.rstrip(".,;:)")
+                if not (skill_root / "scripts" / target).exists():
                     violations.append(
-                        f"{md.relative_to(REPO)}:{lineno}: scripts/{target} does not exist in {skill_dir.name}"
+                        f"{md.relative_to(REPO)}:{lineno}: scripts/{target} does not exist in {skill_root.name}"
                     )
         self.assertEqual(
             violations, [],

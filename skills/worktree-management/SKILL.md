@@ -11,6 +11,8 @@ sharing the object store. Git itself is the registry and the enforcer: it
 refuses duplicate branch checkouts, and `git worktree list` is the source of
 truth — no separate state file.
 
+Paths like `scripts/worktree.sh` are relative to the directory containing this SKILL.md. Use the absolute path in every command; do not rely on the current directory or a shell variable.
+
 ## Rules this skill enforces
 
 1. **No changes on the default branch, ever.** Worktrees are created with a
@@ -68,7 +70,7 @@ the tested helper script (same precedence as `review-change`'s
 `scripts/worktree.sh`):
 
 ```bash
-skills/worktree-management/scripts/worktree.sh release <repo-root> <stream> [<branch>]
+scripts/worktree.sh release <repo-root> <stream> [<branch>]
 ```
 
 - `<repo-root>` is the main checkout path; `<branch>` (optional) is the

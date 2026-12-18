@@ -210,16 +210,18 @@ hand-off.
 
 ## Substrate scripts
 
-The contracts CLI lives at `<skill-directory>/scripts/contracts/` (a Python
-package) with a launcher at `<skill-directory>/scripts/contracts-cli.py`.
-Run it as `python3 <skill-directory>/scripts/contracts-cli.py <command>`
+Paths like `scripts/contracts-cli.py` are relative to the directory containing this SKILL.md. Use the absolute path in every command; do not rely on the current directory or a shell variable.
+
+The contracts CLI lives at `scripts/contracts/` (a Python
+package) with a launcher at `scripts/contracts-cli.py`.
+Run it as `python3 scripts/contracts-cli.py <command>`
 from anywhere, or `python3 -m contracts <command>` from the `scripts/`
 directory. Its tests run with `python3 -m unittest discover contracts/tests`
 from that same directory.
 
 Language support: Python sources (`.py`) are always extracted (stdlib `ast`);
 TypeScript sources (`.ts`/`.tsx`) are extracted when tree-sitter is installed
-(`pip install -r <skill-directory>/scripts/requirements.txt`); other file
+(`pip install -r scripts/requirements.txt`); other file
 extensions in the `[source] tree` are skipped. A single `contracts.toml` may
 mix Python and TypeScript directories; interfaces from both extractors are
 merged in one registry.

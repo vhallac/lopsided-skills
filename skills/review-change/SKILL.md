@@ -9,6 +9,8 @@ Review work target(s) given as `<work-item-id | !MR | !MR work-item-id> [impleme
 
 This is a read-only review of content: do not modify files, work items, or MR metadata. Git state may change only as described under *Execution and side effects*, and is fully restored before the review ends.
 
+Paths like `scripts/rounds.py` are relative to the directory containing this SKILL.md. Use the absolute path in every command; do not rely on the current directory or a shell variable.
+
 ## Files in this skill
 
 | File | Read when |
@@ -21,7 +23,7 @@ This is a read-only review of content: do not modify files, work items, or MR me
 | `scripts/worktree.sh` | creating and removing the review worktree |
 | `scripts/rounds.py` | discovering earlier rounds |
 
-Scripts live at `<skill-directory>/scripts/`; never guess a fixed absolute path.
+Scripts live at `scripts/` inside this skill's folder; never guess a fixed absolute path.
 
 ## Flow
 
