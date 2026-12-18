@@ -1,6 +1,6 @@
 # 010 — The persistent claim record lives in the repository (claim blocks in committed test files)
 
-**Status:** accepted (amended 2026-10-23, amended 2026-10-25, amended 2026-12-01)
+**Status:** accepted (amended 2026-10-23, amended 2026-10-25, amended 2026-12-01, amended 2026-12-18)
 
 ## Context
 
@@ -42,6 +42,22 @@ a supersede — the mapping key, the read-only-at-review rule, and the
 operator-writes-residue rule are unchanged; only the `scenario:` field's
 required content and the record-form classification are pinned.
 
+**Amended 2026-12-18 (PR #116, work item #107):** a repository whose
+committed policy (`AGENTS.md` or equivalent) states a **skill-behavior
+carve-out** — skill behavior verified by manual scenario runs recorded in the
+driving issue rather than by automated tests — has a second record location:
+for a claim whose behavior is skill behavior, the record is the
+**scenario-run recording comment in the driving issue** (the pinned scenario
+and its observed outcome, linked from the driving issue), keyed on the same
+`claim-id[/enumeration-id]` mapping key. The carve-out path runs only when
+the policy states it, only in the first review's presence check, and the
+fidelity walk does not apply to a manual-record mapping — a manual scenario
+run has no test body to walk. The mapping key, the read-only-at-review rule,
+and the operator-writes-residue rule are unchanged; only the record location
+for skill-behavior claims is extended. Where no committed claim record
+exists and no policy states a carve-out, every new claim is still treated as
+unmapped — the presence check applies with no special case.
+
 **Original decision (2026-10-23):** the persistent claim record was the
 behavioral-test-writing traceability report, **committed in the repository
 next to the emitted feature files**.
@@ -59,6 +75,9 @@ No separate claim-record store is introduced.
   committed test files; no extra tooling or index.
 - If a domain has no committed claim record, every new claim is
   treated as unmapped — the presence check applies with no special case.
+  Since the 2026-12-18 amendment this holds except for skill-behavior claims
+  in a repository whose policy states a carve-out: those map to the
+  scenario-run recording comment in the driving issue.
 - Record form decides walk depth, not record age: a `scenario:` field in the
   full continuation-line form supports the full fidelity walk whatever its
   emission date; a legacy (paraphrased) record supports only the partial
@@ -84,3 +103,9 @@ No separate claim-record store is introduced.
   Gherkin scenario (`Scenario:` name plus `Given` / `When` / `Then` steps);
   the name-plus-`Then` paraphrase is legacy and supports only a partial
   fidelity check.
+- Amended 2026-12-18 (PR #116, issue #107): a policy-stated skill-behavior
+  carve-out adds a second record location — the scenario-run recording
+  comment in the driving issue, keyed on the same mapping key; the
+  fidelity walk does not apply to a manual-record mapping, and its absence
+  stays a genuine gap. This is a continuation of the record-location
+  question, not a supersede.
