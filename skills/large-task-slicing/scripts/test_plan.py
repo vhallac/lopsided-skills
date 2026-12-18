@@ -1116,7 +1116,10 @@ class TestForeignCwd(unittest.TestCase):
 
     # claim: 118-SC-4/1/test_init_status_from_foreign_cwd
     # claim text: issue #118 — plan.py locates its own bundled files from its own location, never from the caller's current folder
-    # scenario: Scenario: foreign cwd — Given a plan root and a current folder unrelated to it When init and status run from that folder Then both succeed and status reports the plan
+    # scenario: Scenario: foreign cwd —
+    #   Given a plan root and a current folder unrelated to it
+    #   When init and status run from that folder
+    #   Then both succeed and status reports the plan
     def test_init_status_from_foreign_cwd(self) -> None:
         helper = TestPlanCommands("test_init_creates_three_files_and_ticket")
         root = helper.make_root()

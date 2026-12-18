@@ -604,7 +604,10 @@ class TestForeignCwd(unittest.TestCase):
 
     # claim: 118-SC-5/1/test_init_from_foreign_cwd
     # claim text: issue #118 — store.py locates its own bundled files from its own location, never from the caller's current folder
-    # scenario: Scenario: foreign cwd — Given a store root and a current folder unrelated to it When init runs from that folder Then it succeeds and creates the store state
+    # scenario: Scenario: foreign cwd —
+    #   Given a store root and a current folder unrelated to it
+    #   When init runs from that folder
+    #   Then it succeeds and creates the store state
     def test_init_from_foreign_cwd(self) -> None:
         helper = TestStoreCommands("test_add_card_places_child_after_parent_subtree_and_commits")
         root = helper.make_store()
