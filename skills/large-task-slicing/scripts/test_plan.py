@@ -1111,5 +1111,31 @@ class TestStdinAlias(unittest.TestCase):
         self.assertNotIn("piped", text)
 
 
+class TestForeignCwd(unittest.TestCase):
+    """issue #118: scripts must locate themselves, not the current folder."""
+
+    def test_init_status_from_foreign_cwd(self) -> None:
+        helper = TestPlanCommands("test_init_creates_three_files_and_ticket")
+        root = helper.make_root()
+        foreign = Path(tempfile.mkdtemp())
+        try:
+            r = subprocess.run(
+                [sys.executable, str(SCRIPT), "init", str(root), "--name", "F",
+                 "--goal", GOAL, "--bounds", BOUNDS, "--allow-main"],
+                cwd=foreign, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = subprocess.run(
+                [sys.executable, str(SCRIPT), "status", str(root)],
+                cwd=foreign, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Remaining open: 0", r.stdout)
+            self.assertIn("Plan status", r.stdout)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(foreign, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
