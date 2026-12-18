@@ -34,6 +34,17 @@ EXEMPT = {
 PLACEHOLDER = re.compile(r"<skill-directory>")
 REPO_RELATIVE = re.compile(r"(?<![\w/.])skills/[\w.-]+/scripts/")
 SCRIPT_REF = re.compile(r"(?<![\w./-])scripts/([\w./-]+)")
+# Leading ./ and ../ spellings are normalized away before matching: after
+# normalization the dotted form is indistinguishable from the bare form, and
+# both remain linted. The prefix may sit anywhere in a token (a path can be
+# preceded by prose), so the strip applies at any word boundary, not just
+# at line start.
+DOTTED_PREFIX = re.compile(r"(?<![\w/])(?:\.{1,2}/)+")
+# A leading <name>/ prefix (e.g. <skill-name>/scripts/x) is not the Agent
+# Skills relative-path form (spec form is `scripts/<file>` relative to the
+# skill root), so it is flagged as a violation wherever it appears — even
+# when followed by a real path, and even when prefixed with ./ or ../.
+NAMED_PREFIX = re.compile(r"(?<![\w/])[^\s]+/(?:\.{1,2}/)*scripts/")
 
 
 def skill_md_files():
@@ -44,11 +55,31 @@ def skill_md_files():
 
 
 def script_ref_targets(md_path: Path):
-    """Yield (lineno, matched-script-path) for every scripts/<file> reference."""
+    """Yield (lineno, matched-script-path) for every scripts/<file> reference.
+
+    A leading ./ or ../ is stripped from the line before matching, so a
+    dotted spelling of a real file is checked like the bare form; a leading
+    <name>/ prefix is not normalized — it is flagged separately by
+    test_no_non_spec_script_prefixes.
+    """
     text = md_path.read_text(encoding="utf-8")
-    for lineno, line in enumerate(text.splitlines(), 1):
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = DOTTED_PREFIX.sub("", raw)
         for m in SCRIPT_REF.finditer(line):
             yield lineno, m.group(1)
+
+
+def repo_relative_targets(md_path: Path):
+    """Yield (lineno, matched-repo-relative-path) for every repo-relative path.
+
+    Dotted spellings (./skills/..., ../skills/...) are normalized before
+    matching so they cannot hide the repo-relative form.
+    """
+    text = md_path.read_text(encoding="utf-8")
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = DOTTED_PREFIX.sub("", raw)
+        for m in REPO_RELATIVE.finditer(line):
+            yield lineno, m.group(0)
 
 
 class TestSkillScriptPaths(unittest.TestCase):
@@ -71,28 +102,26 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-1/2/test_no_repo_relative_script_paths
-    # claim text: no repo-relative skills/<skill>/scripts/ paths remain in any skill markdown file
+    # claim text: no repo-relative skills/<skill>/scripts/ paths remain in any skill markdown file; dotted spellings (./skills/..., ../skills/...) are normalized and linted like the bare form, and the exempt file skills/commit-gate-wiring/reference/manifest.md (whose scripts/... entries describe the target project's gates manifest) is not linted
     # scenario: Scenario: lint the skills tree —
     #   Given skills/**/*.md
-    #   When scanned for repo-relative script paths
+    #   When scanned for repo-relative script paths, with leading ./ and ../ stripped
     #   Then none is found
     def test_no_repo_relative_script_paths(self):
         violations = []
         for md in skill_md_files():
-            text = md.read_text(encoding="utf-8")
-            for lineno, line in enumerate(text.splitlines(), 1):
-                if REPO_RELATIVE.search(line):
-                    violations.append(f"{md.relative_to(REPO)}:{lineno}: {line.strip()}")
+            for lineno, match in repo_relative_targets(md):
+                violations.append(f"{md.relative_to(REPO)}:{lineno}: {match}")
         self.assertEqual(
             violations, [],
             "repo-relative skills/<skill>/scripts/ paths found (only valid inside a checkout):",
         )
 
     # claim: 118-SC-1/3/test_script_refs_resolve_within_own_skill
-    # claim text: every scripts/<file> reference resolves to a real file inside the referencing skill's own folder
+    # claim text: every scripts/<file> reference resolves to a real file inside the referencing skill's own folder; leading ./ and ../ spellings are normalized and linted like the bare form, a leading <name>/ prefix is a violation regardless of whether its target exists, and the exempt file skills/commit-gate-wiring/reference/manifest.md (whose scripts/... entries describe the target project's gates manifest) is not linted
     # scenario: Scenario: lint the skills tree —
     #   Given each scripts/<file> reference in skills/**/*.md
-    #   When checked against that skill's own scripts/ folder
+    #   When checked against that skill's own scripts/ folder, with leading ./ and ../ stripped
     #   Then every target exists
     def test_script_refs_resolve_within_own_skill(self):
         violations = []
@@ -115,6 +144,25 @@ class TestSkillScriptPaths(unittest.TestCase):
         self.assertEqual(
             violations, [],
             "scripts/<file> references that do not exist in the skill's own folder:",
+        )
+
+    # claim: 118-SC-1/3/test_no_non_spec_script_prefixes
+    # claim text: every script reference is the spec form scripts/<file> relative to the skill root; a leading <name>/ prefix (e.g. <skill-name>/scripts/x) is a repo-relative-style violation wherever it appears, even when its target exists, and a leading ./ or ../ prefix is normalized so it cannot mask the <name>/ form
+    # scenario: Scenario: prefixed spellings —
+    #   Given skills/**/*.md
+    #   When scanned for references carrying a leading <name>/ prefix
+    #   Then none is found
+    def test_no_non_spec_script_prefixes(self):
+        violations = []
+        for md in skill_md_files():
+            text = md.read_text(encoding="utf-8")
+            for lineno, raw in enumerate(text.splitlines(), 1):
+                line = DOTTED_PREFIX.sub("", raw)
+                if NAMED_PREFIX.search(line):
+                    violations.append(f"{md.relative_to(REPO)}:{lineno}: {raw.strip()}")
+        self.assertEqual(
+            violations, [],
+            "references with a leading <name>/ prefix found (spec form is scripts/<file> relative to the skill root):",
         )
 
     # claim: 118-SC-2/1/test_skills_with_scripts_state_resolution_rule
