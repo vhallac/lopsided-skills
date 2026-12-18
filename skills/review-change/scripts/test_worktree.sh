@@ -20,22 +20,44 @@ scratch=$(mktemp -d /tmp/rw-test-XXXXXX)
 trap 'rm -rf "$scratch"' EXIT
 repo="$scratch/repo"
 mkdir "$repo" && git -C "$repo" init -q && git -C "$repo" config user.email t@t && git -C "$repo" config user.name t
-echo x >"$repo/f" && git -C "$repo" add f && git -C "$repo" commit -qm x
+echo x >"$repo/f" && git -C "$repo" add f && git -C "$repo" commit -qm first
+echo y >>"$repo/f" && git -C "$repo" commit -qam second
+first_rev=$(git -C "$repo" rev-parse HEAD~1)
 
-# claim: review-worktree-SC-3/foreign-cwd/1_create_from_foreign_cwd
-# claim text: issue #118 — create works from a foreign cwd with an absolute repo path
-# scenario: Scenario: foreign cwd — When create runs from a temp dir Then it prints a worktree path
+# claim: review-worktree-SC-1/create/1_detached_at_requested_commit
+# claim text: create detaches the worktree at the requested commit, not merely in a detached state
+# scenario: Scenario: detached at the requested commit —
+#   Given a fixture repo with two commits
+#   When create requests the first commit
+#   Then the worktree HEAD resolves to that first commit
 foreign=$(mktemp -d)
 cd "$foreign"
-out=$("$script" create "$repo" pr144 HEAD 2>/dev/null) && st=0 || st=$?
+out=$("$script" create "$repo" pr144 "$first_rev" 2>/dev/null) && st=0 || st=$?
 cd - >/dev/null
-rm -rf "$foreign"
-if [ $st -eq 0 ] && [ -d "$out" ] && [ "$(basename "$out")" != "$out" ] \
-   && [ -z "$(git -C "$out" symbolic-ref -q HEAD 2>/dev/null)" ]; then
+head_rev=$(git -C "$out" rev-parse HEAD 2>/dev/null)
+if [ $st -eq 0 ] && [ -d "$out" ] && [ -z "$(git -C "$out" symbolic-ref -q HEAD 2>/dev/null)" ] \
+   && [ "$head_rev" = "$first_rev" ]; then
 	ok
-	wt="$out"
 else
-	bad "foreign-cwd: expected a detached worktree path, got st=$st out=$out"
+	bad "detached-at-requested-commit: expected HEAD=$first_rev, got st=$st head=${head_rev:-none} out=$out"
+fi
+
+# claim: review-worktree-SC-3/foreign-cwd/1_create_from_foreign_cwd
+# claim text: issue #118 — create works from a foreign cwd with an absolute repo path; the created worktree is detached at the requested commit
+# scenario: Scenario: foreign cwd — When create runs from a temp dir Then it prints a worktree path
+foreign2=$(mktemp -d)
+cd "$foreign2"
+out2=$("$script" create "$repo" pr144 "$first_rev" 2>/dev/null) && st2=0 || st2=$?
+cd - >/dev/null
+rm -rf "$foreign" "$foreign2"
+head_rev2=$(git -C "$out2" rev-parse HEAD 2>/dev/null)
+if [ $st2 -eq 0 ] && [ -d "$out2" ] && [ "$(basename "$out2")" != "$out2" ] \
+   && [ -z "$(git -C "$out2" symbolic-ref -q HEAD 2>/dev/null)" ] \
+   && [ "$head_rev2" = "$first_rev" ]; then
+	ok
+	wt="$out2"
+else
+	bad "foreign-cwd: expected a worktree detached at $first_rev, got st=$st2 out=$out2 head=${head_rev2:-none}"
 	wt=""
 fi
 
