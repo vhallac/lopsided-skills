@@ -779,6 +779,55 @@ def status(root: Path) -> str:
     return "\n".join(out)
 
 
+def reference_tokens(unit_id: str, label: str) -> list[str]:
+    """Tokens that count as a consumer referencing the unit."""
+    return [unit_id] + ([label.strip()] if label.strip() else [])
+
+
+def consumers(root: Path, unit_id: str) -> tuple[int, str]:
+    """List non-terminal units whose contract text references unit_id or its label.
+
+    Returns (exit_code, message). Exits nonzero when no non-terminal unit consumes
+    the named unit, so an amendment procedure can treat it as drift-or-abandon
+    signal. Matching is a case-sensitive substring containment search over each
+    unit's input/scope/output/verify text (all CONTRACT_KEYS); the target unit
+    and terminal units (done/cancelled) never count — blocked units do count,
+    since they are non-terminal and will resume to consume the amended output.
+    """
+    text = read_plan_text(root)
+    lines = text.splitlines()
+    unit = find_unit(lines, unit_id)
+    tokens = reference_tokens(unit.id, unit.label)
+    hits: list[tuple[Unit, str]] = []
+    for other in find_units(lines):
+        if other.id == unit_id or other.state in (STATE_DONE, STATE_CANCELLED):
+            continue
+        contract, _events = parse_subitems(lines, other)
+        for key in CONTRACT_KEYS:
+            value = contract.get(key, "")
+            if any(token in value for token in tokens):
+                hits.append((other, key))
+                break
+    if not hits:
+        return 1, (
+            f"no non-terminal unit references {unit_id} by id or label — either no amendment "
+            "was needed or consumers exist only under other wording; enumerate them "
+            "explicitly before amending (see plan-work's amendment procedure)"
+        )
+    out = [f"## Consumers of {unit_id} ({unit.label})", ""]
+    for hit_unit, key in hits:
+        contract, _events = parse_subitems(lines, hit_unit)
+        matched = next(
+            t for t in tokens if t in contract.get(key, "")
+        )
+        out.append(
+            f"{hit_unit.id} — {hit_unit.label}\n"
+            f"  - referenced via {key}: {contract[key]}\n"
+            f"  - matched token: {matched!r}"
+        )
+    return 0, "\n".join(out)
+
+
 def history(root: Path) -> str:
     text, archive_path = read_plan_text_or_archived(root)
     header: list[str] | None = None
@@ -910,6 +959,16 @@ def main() -> int:
     complete_parser.add_argument("--falsify-outcome", action="append", default=[], metavar="LABEL: OBSERVED FAILURE", help="recorded falsifier outcome; repeatable, one per declared mutation/input falsifier")
     complete_parser.add_argument("--no-archive", action="store_true")
 
+    consumers_parser = commands.add_parser(
+        "consumers",
+        help="list non-terminal (open or blocked) units whose contract text references another unit (id or label); "
+             "exits nonzero when none found",
+    )
+    # Same positional order as complete/block/cancel (`unit root`): the test
+    # harness and CLI both append root last for these commands.
+    consumers_parser.add_argument("unit")
+    consumers_parser.add_argument("root")
+
     block_parser = commands.add_parser("block")
     block_parser.add_argument("unit")
     block_parser.add_argument("root")
@@ -941,6 +1000,10 @@ def main() -> int:
             print(cancel(root, args.unit, args.reason))
         elif args.command == "status":
             print(status(root))
+        elif args.command == "consumers":
+            code, message = consumers(root, args.unit)
+            print(message)
+            return code
         elif args.command == "history":
             print(history(root))
         elif args.command == "archive":

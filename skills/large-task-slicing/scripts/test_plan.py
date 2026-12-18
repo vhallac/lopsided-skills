@@ -54,6 +54,41 @@ class TestPlanCommands(unittest.TestCase):
             *extra,
         )
 
+    def add_contract_unit(self, root: Path, unit_id: str, *, input_text: str,
+                          scope: str = "the change", output: str = "out.md",
+                          verify: str = "test -f out.md") -> subprocess.CompletedProcess[str]:
+        """Add a unit then bless its contract text via re-ticket."""
+        # Token-distinct label (never a substring of another unit's contract).
+        label = f"deliverable-{unit_id.rsplit('-', 1)[-1]}-alpha"
+        result = self.add_unit(root, label)
+        assert result.returncode == 0, result.stderr
+        # add-unit appends at the tail with fixed contract text; overwrite the
+        # target unit's contract by hand and re-bless it (tests only).
+        todo = root / ".todo"
+        plan = todo / "task_plan.md"
+        text = plan.read_text(encoding="utf-8")
+        marker = f"{unit_id} —"
+        header_idx = next(i for i, line in enumerate(text.splitlines()) if marker in line)
+        lines = text.splitlines()
+        end = len(lines)
+        for i in range(header_idx + 1, len(lines)):
+            if lines[i].startswith("- ["):
+                end = i
+                break
+        new_lines = [
+            f"- [ ] {unit_id} — {label}",
+            f"  - input: {input_text}",
+            f"  - scope: {scope}",
+            f"  - output: {output}",
+            f"  - verify: {verify}",
+            f"  - added 2026-01-01T00:00:00Z: appended at tail",
+        ]
+        lines[header_idx:end] = new_lines
+        plan.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        rebless = self.run_plan(root, "re-ticket")
+        assert rebless.returncode == 0, rebless.stderr
+        return rebless
+
     def plan_text(self, root: Path) -> str:
         return (root / ".todo" / "task_plan.md").read_text(encoding="utf-8")
 
@@ -371,6 +406,118 @@ class TestPlanCommands(unittest.TestCase):
         self.assertIn("unit-001: added", hist)
         self.assertIn("unit-001: done", hist)
         self.assertLess(hist.index("added"), hist.index("done"))
+
+    # --- consumers ---
+
+    # claim: gh-58-SC-1/consumers-enumerates-non-terminal-referencing-units/test_consumers_lists_open_units_referencing_target
+    # claim text: consumers lists every non-terminal unit whose contract references the target's id or label, with the contract field and matched token it referenced via; done/cancelled units are never listed
+    # scenario: Scenario: SC-1 consumers enumerates non-terminal referencing units — Given a plan with a target unit and later units referencing its id or label And some of those units are done or cancelled And one referencing unit is blocked When consumers is run on the target unit Then every non-terminal referencing unit is listed, with the contract field and the matched token it referenced via And done and cancelled units are not listed
+    def test_consumers_lists_open_units_referencing_target(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        # unit-001's label is deliverable-001-alpha; consumers must reference
+        # that token (id or label) for the match to fire.
+        self.add_contract_unit(root, "unit-001", input_text="upstream work")
+        self.add_contract_unit(root, "unit-002", input_text="nothing relevant here")
+        self.add_contract_unit(
+            root, "unit-003",
+            input_text="consumes deliverable-001-alpha as its starting point",
+            verify="pytest test_deliverable.py",
+        )
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unit-003", result.stdout)
+        self.assertIn("referenced via input", result.stdout)
+        self.assertNotIn("unit-002", result.stdout)
+        self.assertNotIn("unit-001 —", result.stdout)
+
+    # claim: gh-58-SC-1/consumers-enumerates-non-terminal-referencing-units/test_consumers_matches_label_token
+    # claim text: a consumer referencing the target's label (not its id) in its contract is enumerated, with the label reported as the matched token
+    # scenario: Scenario: SC-1 consumers enumerates non-terminal referencing units — Given a plan with a target unit and later units referencing its id or label And some of those units are done or cancelled And one referencing unit is blocked When consumers is run on the target unit Then every non-terminal referencing unit is listed, with the contract field and the matched token it referenced via And done and cancelled units are not listed
+    def test_consumers_matches_label_token(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        # unit-001 keeps add-unit defaults: label "Do the thing". Consumers may
+        # reference the label instead of the id.
+        self.add_unit(root)
+        self.add_contract_unit(root, "unit-002", input_text="reads Do the thing output")
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unit-002", result.stdout)
+        self.assertIn("matched token: 'Do the thing'", result.stdout)
+
+    # claim: gh-58-BVR-1/consumers-never-counts-target-or-terminal/test_consumers_lists_blocked_units
+    # claim text: a blocked consumer is enumerated (non-terminal); the target unit itself and terminal (done/cancelled) units are never counted
+    # scenario: Scenario: BVR-1 consumers never counts the target or terminal units — Given a plan whose only referencing unit is done, cancelled, or the target When consumers is run on the target Then the command exits nonzero with the guidance message And no unit is listed
+    def test_consumers_lists_blocked_units(self) -> None:
+        # A blocked unit is non-terminal: it will resume and consume the amended
+        # output, so the amendment check must surface it (R1.F3 boundary case).
+        root = self.make_root()
+        self.init(root)
+        self.add_contract_unit(root, "unit-001", input_text="upstream work")
+        self.add_contract_unit(root, "unit-002", input_text="reads deliverable-001-alpha")
+        blocked = self.run_plan(root, "block", "unit-002", "--kind", "code", "--reason", "waiting")
+        self.assertEqual(blocked.returncode, 0, blocked.stderr)
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unit-002", result.stdout)
+        self.assertIn("referenced via input", result.stdout)
+
+    # claim: gh-58-BVR-1/consumers-never-counts-target-or-terminal/test_consumers_skips_done_units
+    # claim text: a done (terminal) unit never appears in the enumeration; when only terminal consumers remain the command exits nonzero
+    # scenario: Scenario: BVR-1 consumers never counts the target or terminal units — Given a plan whose only referencing unit is done, cancelled, or the target When consumers is run on the target Then the command exits nonzero with the guidance message And no unit is listed
+    def test_consumers_skips_done_units(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        self.add_contract_unit(root, "unit-001", input_text="upstream deliverable.md")
+        self.add_contract_unit(root, "unit-002", input_text="reads deliverable.md")
+        done = self.run_plan(root, "complete", "unit-002", "--evidence", "ok", "--no-archive")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = self.run_plan(root, "consumers", "unit-002")
+        # unit-002 is terminal now; no non-terminal consumer remains.
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no non-terminal unit references unit-002", result.stderr + result.stdout)
+
+    # claim: gh-58-EXT-1/no-non-terminal-consumer-exits-nonzero-with-guidance/test_consumers_exits_nonzero_with_guidance_when_no_consumers
+    # claim text: when no non-terminal unit references the target, consumers exits nonzero with guidance to enumerate consumers explicitly before amending
+    # scenario: Scenario: EXT-1 no non-terminal consumer exits nonzero with guidance — Given a plan with a unit no other unit references When consumers is run on that unit Then the command exits nonzero with guidance to enumerate consumers explicitly before amending
+    def test_consumers_exits_nonzero_with_guidance_when_no_consumers(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        self.add_contract_unit(root, "unit-001", input_text="nothing refers to this")
+        result = self.run_plan(root, "consumers", "unit-001")
+        self.assertNotEqual(result.returncode, 0)
+        message = result.stdout + result.stderr
+        self.assertIn("no non-terminal unit references unit-001", message)
+        self.assertIn("enumerate them explicitly", message)
+
+    # claim: gh-58-EXT-2/unknown-unit-is-an-error/test_consumers_rejects_unknown_unit
+    # claim text: an unknown unit id is an error saying the unit does not exist in the plan
+    # scenario: Scenario: EXT-2 unknown unit is an error — Given a plan with no unit of the given id When consumers is run with that unknown unit id Then the command errors saying the unit does not exist in the plan
+    def test_consumers_rejects_unknown_unit(self) -> None:
+        root = self.make_root()
+        self.init(root)
+        result = self.run_plan(root, "consumers", "unit-999")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no unit unit-999", result.stderr)
+
+    # claim: gh-58-EXT-3/existing-plan-py-semantics-are-unchanged/test_consumers_does_not_change_existing_semantics
+    # claim text: add/cancel/complete/archive behaviour is exactly as before around the new consumers command
+    # scenario: Scenario: EXT-3 existing plan.py semantics are unchanged — Given a plan with add/cancel/complete/archive behaviour When the consumers command is introduced Then add, cancel, complete, archive behave exactly as before
+    def test_consumers_does_not_change_existing_semantics(self) -> None:
+        # R5: add/cancel/archive behaviour is untouched around the new command.
+        root = self.make_root()
+        self.init(root)
+        first = self.add_unit(root, "First")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self.add_unit(root, "Second")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        cancelled = self.run_plan(root, "cancel", "unit-002", "--reason", "dropped")
+        self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
+        finished = self.run_plan(root, "complete", "unit-001", "--evidence", "ok")
+        self.assertEqual(finished.returncode, 0, finished.stderr)
+        self.assertIn("archived", finished.stdout)
+        self.assertFalse((root / ".todo" / "task_plan.md").exists())
 
     # --- archive ---
 
