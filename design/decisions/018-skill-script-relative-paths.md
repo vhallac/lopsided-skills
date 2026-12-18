@@ -34,12 +34,14 @@ no path at all.
 - **Scripts self-locate.** Bundled scripts resolve their own
   package/data files from their own location (`__file__`,
   `$(dirname "$0")`), never from the current folder.
-- **Resolution instruction near the top.** Each skill that ships
-  scripts states, before its first command: paths like `scripts/plan.py`
-  are relative to the directory containing this SKILL.md; use the
-  absolute path in every command; do not rely on the current directory
-  or a shell variable. Shell variables are ruled out because some
-  agents do not keep them between commands.
+- **Resolution instruction before the first script invocation.** Each
+  skill that ships scripts states, before the first command that invokes a
+  bundled script: paths like `scripts/plan.py` are relative to the directory
+  containing this SKILL.md; use the absolute path in every command; do not
+  rely on the current directory or a shell variable. The lint enforces the
+  ordering: the instruction must appear before the file's first scripts/<file>
+  invocation. Shell variables are ruled out because some agents do not keep
+  them between commands.
 - **Lint-enforced.** A repo-level test over `skills/**/*.md` fails on
   the placeholder form, the repo-relative form, and any `scripts/<file>`
   reference whose file does not exist in that skill's own folder.

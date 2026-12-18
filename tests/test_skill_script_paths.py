@@ -31,6 +31,9 @@ EXEMPT = {
     Path("skills/commit-gate-wiring/reference/manifest.md"),
 }
 
+RESOLUTION_INSTRUCTION = "relative to the directory containing this SKILL.md"
+INVOKE_SCRIPT = re.compile(r"(?:python3|bash|sh|\./)\s+scripts/[\w./-]+")
+
 PLACEHOLDER = re.compile(r"<skill-directory>")
 REPO_RELATIVE = re.compile(r"(?<![\w/.])skills/[\w.-]+/scripts/")
 SCRIPT_REF = re.compile(r"(?<![\w./-])scripts/([\w./-]+)")
@@ -166,14 +169,15 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-2/1/test_skills_with_scripts_state_resolution_rule
-    # claim text: every skill shipping a scripts/ folder carries the resolution instruction near the top of its SKILL.md
-    # scenario: Scenario: resolution instruction present —
+    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); the lint enforces both presence and ordering
+    # scenario: Scenario: resolution instruction present and early —
     #   Given a skill ships a scripts/ folder
     #   When its SKILL.md is read
-    #   Then it states that script paths are relative to the directory containing this SKILL.md
+    #   Then it states that script paths are relative to the directory containing this SKILL.md, and the instruction line precedes the first scripts/<file> invocation
     def test_skills_with_scripts_state_resolution_rule(self):
-        """Every skill shipping a scripts/ folder must carry the resolution instruction."""
+        """Every skill shipping a scripts/ folder must carry the resolution instruction, before its first script invocation."""
         missing = []
+        late = []
         for scripts_dir in sorted(SKILLS.glob("*/scripts")):
             skill_dir = scripts_dir.parent
             if not any(skill_dir.rglob("SKILL.md")):
@@ -182,11 +186,30 @@ class TestSkillScriptPaths(unittest.TestCase):
             if not md.is_file():
                 continue
             text = md.read_text(encoding="utf-8")
-            if "relative to the directory containing this SKILL.md" not in text:
+            if RESOLUTION_INSTRUCTION not in text:
                 missing.append(str(md.relative_to(REPO)))
+                continue
+            instruction_line = next(
+                i for i, line in enumerate(text.splitlines(), 1)
+                if RESOLUTION_INSTRUCTION in line
+            )
+            invocation_line = next(
+                (i for i, line in enumerate(text.splitlines(), 1)
+                 if INVOKE_SCRIPT.search(line)),
+                None,
+            )
+            if invocation_line is not None and instruction_line > invocation_line:
+                late.append(
+                    f"{md.relative_to(REPO)}: instruction at line {instruction_line} "
+                    f"follows the first script invocation at line {invocation_line}"
+                )
         self.assertEqual(
             missing, [],
             "skills with bundled scripts missing the resolution instruction:",
+        )
+        self.assertEqual(
+            late, [],
+            "skills whose resolution instruction follows the first script invocation (decision 017 requires it before):",
         )
 
     # claim: 118-SC-3/1/test_rounds_copies_are_identical
