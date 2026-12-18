@@ -47,12 +47,14 @@ def script_ref_targets(md_path: Path):
     """Yield (lineno, matched-script-path) for every scripts/<file> reference."""
     text = md_path.read_text(encoding="utf-8")
     for lineno, line in enumerate(text.splitlines(), 1):
-        # Skip the instruction line itself (it names scripts/plan.py as an example).
         for m in SCRIPT_REF.finditer(line):
             yield lineno, m.group(1)
 
 
 class TestSkillScriptPaths(unittest.TestCase):
+    # claim: 118-SC-1/1/test_no_placeholder_references
+    # claim text: no <skill-directory> placeholder references remain in any skill markdown file
+    # scenario: Scenario: lint the skills tree — Given skills/**/*.md When scanned for the placeholder Then no reference to it is found
     def test_no_placeholder_references(self):
         violations = []
         for md in skill_md_files():
@@ -65,6 +67,9 @@ class TestSkillScriptPaths(unittest.TestCase):
             "<skill-directory> placeholder references found (decision 017 forbids them):",
         )
 
+    # claim: 118-SC-1/2/test_no_repo_relative_script_paths
+    # claim text: no repo-relative skills/<skill>/scripts/ paths remain in any skill markdown file
+    # scenario: Scenario: lint the skills tree — Given skills/**/*.md When scanned for repo-relative script paths Then none is found
     def test_no_repo_relative_script_paths(self):
         violations = []
         for md in skill_md_files():
@@ -77,6 +82,9 @@ class TestSkillScriptPaths(unittest.TestCase):
             "repo-relative skills/<skill>/scripts/ paths found (only valid inside a checkout):",
         )
 
+    # claim: 118-SC-1/3/test_script_refs_resolve_within_own_skill
+    # claim text: every scripts/<file> reference resolves to a real file inside the referencing skill's own folder
+    # scenario: Scenario: lint the skills tree — Given each scripts/<file> reference in skills/**/*.md When checked against that skill's own scripts/ folder Then every target exists
     def test_script_refs_resolve_within_own_skill(self):
         violations = []
         for md in skill_md_files():
@@ -100,6 +108,9 @@ class TestSkillScriptPaths(unittest.TestCase):
             "scripts/<file> references that do not exist in the skill's own folder:",
         )
 
+    # claim: 118-SC-2/1/test_skills_with_scripts_state_resolution_rule
+    # claim text: every skill shipping a scripts/ folder carries the resolution instruction near the top of its SKILL.md
+    # scenario: Scenario: resolution instruction present — Given a skill ships a scripts/ folder When its SKILL.md is read Then it states that script paths are relative to the directory containing this SKILL.md
     def test_skills_with_scripts_state_resolution_rule(self):
         """Every skill shipping a scripts/ folder must carry the resolution instruction."""
         missing = []
@@ -116,6 +127,19 @@ class TestSkillScriptPaths(unittest.TestCase):
         self.assertEqual(
             missing, [],
             "skills with bundled scripts missing the resolution instruction:",
+        )
+
+    # claim: 118-SC-3/1/test_rounds_copies_are_identical
+    # claim text: the duplicated rounds.py shipped by publish-review and review-change stays byte-identical, so the copies cannot drift silently
+    # scenario: Scenario: duplicate-copy identity — Given the rounds.py in both skills When the two files are compared byte-for-byte Then they are identical
+    def test_rounds_copies_are_identical(self):
+        publish_copy = REPO / "skills" / "publish-review" / "scripts" / "rounds.py"
+        review_copy = REPO / "skills" / "review-change" / "scripts" / "rounds.py"
+        self.assertTrue(publish_copy.is_file() and review_copy.is_file(),
+                        "both skills must ship their own rounds.py copy")
+        self.assertEqual(
+            publish_copy.read_bytes(), review_copy.read_bytes(),
+            "publish-review and review-change rounds.py copies have drifted",
         )
 
 

@@ -6,7 +6,8 @@
 #   review-worktree-SC-2 remove removes it and verifies absence
 #   review-worktree-SC-3 foreign cwd (issue #118): create works from a temp
 #                        dir with an absolute repo path — the script resolves
-#                        its own paths, not the caller's folder
+#                        its own paths, not the caller's folder; the created
+#                        worktree is detached at the requested commit
 set -uo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/worktree.sh"
 chmod +x "$script"
@@ -29,11 +30,12 @@ cd "$foreign"
 out=$("$script" create "$repo" pr144 HEAD 2>/dev/null) && st=0 || st=$?
 cd - >/dev/null
 rm -rf "$foreign"
-if [ $st -eq 0 ] && [ -d "$out" ] && [ "$(basename "$out")" != "$out" ]; then
+if [ $st -eq 0 ] && [ -d "$out" ] && [ "$(basename "$out")" != "$out" ] \
+   && [ -z "$(git -C "$out" symbolic-ref -q HEAD 2>/dev/null)" ]; then
 	ok
 	wt="$out"
 else
-	bad "foreign-cwd: expected a worktree path, got st=$st out=$out"
+	bad "foreign-cwd: expected a detached worktree path, got st=$st out=$out"
 	wt=""
 fi
 
