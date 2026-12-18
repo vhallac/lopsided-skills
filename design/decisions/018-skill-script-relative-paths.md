@@ -52,6 +52,9 @@ no path at all.
   placeholder definition paragraphs were removed.
 - `publish-review` ships its own copy of the rounds-marker script
   instead of referencing review-change's; the duplication is accepted
-  for self-containment.
+  for self-containment. The duplicated `test_rounds.py` files are guarded
+  by the repo lint, which compares them modulo their claim-block region
+  (the claim lines legitimately differ: 118-SC-6/1 vs 118-SC-6/2), so a
+  drift outside that region is caught.
 - Future skills with scripts follow this convention from day one; the
   lint test catches violations at commit time.

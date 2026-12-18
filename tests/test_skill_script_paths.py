@@ -228,6 +228,27 @@ class TestSkillScriptPaths(unittest.TestCase):
             "publish-review and review-change rounds.py copies have drifted",
         )
 
+    # claim: 118-SC-3/2/test_rounds_test_copies_match_modulo_claim_block
+    # claim text: the duplicated test_rounds.py shipped by publish-review and review-change are identical outside their claim-block region (the claim lines legitimately differ: 118-SC-6/1 vs 118-SC-6/2), so a drift outside that region is caught
+    # scenario: Scenario: duplicate-test-copy identity —
+    #   Given the test_rounds.py in both skills
+    #   When the two files are compared with claim-block lines stripped
+    #   Then they are identical
+    def test_rounds_test_copies_match_modulo_claim_block(self):
+        publish_copy = REPO / "skills" / "publish-review" / "scripts" / "test_rounds.py"
+        review_copy = REPO / "skills" / "review-change" / "scripts" / "test_rounds.py"
+        self.assertTrue(publish_copy.is_file() and review_copy.is_file(),
+                        "both skills must ship their own test_rounds.py copy")
+        claim_line = re.compile(r"^\s*#\s*claim(:| text:)")
+        stripped = []
+        for copy in (publish_copy, review_copy):
+            lines = copy.read_text(encoding="utf-8").splitlines()
+            stripped.append([ln for ln in lines if not claim_line.match(ln)])
+        self.assertEqual(
+            stripped[0], stripped[1],
+            "publish-review and review-change test_rounds.py copies have drifted outside their claim-block region",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
