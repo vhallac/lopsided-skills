@@ -7,6 +7,8 @@ description: Publish a review-change report to its channel — PR/MR comment, fo
 
 Publish a review with operator decisions, given as `[F1=fix F2=accept:"reason" F3=defer[:#n] U1=file[:#n] U2=decline:"reason" rest=<decision>] [--to <channel>]`.
 
+Paths like `scripts/rounds.py` are relative to the directory containing this SKILL.md. Use the absolute path in every command; do not rely on the current directory or a shell variable.
+
 This skill publishes a review produced by the review-change skill. It does not review code and does not modify code, work items, or git state. Its only write is the approved publication.
 
 ## Files in this skill
@@ -16,8 +18,9 @@ This skill publishes a review produced by the review-change skill. It does not r
 | `channels/forge-comment.md` | publishing to a GitHub PR/issue or a GitLab MR/issue |
 | `channels/beads-notes.md` | publishing to a beads work item |
 | `rendering.md` | composing the publication (all channels) |
+| `scripts/rounds.py` | rendering and fetching the round markers |
 
-Markers are rendered by the review-change skill's `scripts/rounds.py` (`marker round`, `marker decisions`). Never write them by hand: the next review parses them.
+Markers are rendered by this skill's own `scripts/rounds.py` (`marker round`, `marker decisions`). Never write them by hand: the next review parses them.
 
 ## Source
 

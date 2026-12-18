@@ -80,8 +80,14 @@ class TestSkillScriptPaths(unittest.TestCase):
     def test_script_refs_resolve_within_own_skill(self):
         violations = []
         for md in skill_md_files():
-            # References are relative to the skill root = the folder holding SKILL.md.
-            skill_root = md.parent if md.name == "SKILL.md" else md.parent.parent
+            # References are relative to the skill root = the folder
+            # containing SKILL.md; walk up from the referencing file.
+            skill_root = md.parent
+            while skill_root.name != "scripts" and not (skill_root / "SKILL.md").is_file():
+                parent = skill_root.parent
+                if parent == skill_root:
+                    break
+                skill_root = parent
             for lineno, target in script_ref_targets(md):
                 # target is what follows the `scripts/` prefix.
                 target = target.rstrip(".,;:)")
