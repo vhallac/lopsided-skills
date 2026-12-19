@@ -1,0 +1,9 @@
+[
+  {
+    "id": "rounds-script",
+    "kind": "script",
+    "path": "scripts/rounds.py",
+    "carriers": ["publish-review", "review-change"],
+    "note": "Intentional duplication per decision 017 (skills are self-contained; shared code is carried into each carrier, never cross-referenced). This registry holds exactly one entry at merge time (issue #123 acceptance condition). scripts/test_rounds.py is deliberately NOT registered: its claim block is scoped per skill (claim ids 118-SC-6/1 vs 118-SC-6/2), so renumbering would violate decision 010 (committed claim ids are stable) while an identity comparison modulo the claim block already guards the copies (tests/test_skill_script_paths.py::test_rounds_test_copies_match_modulo_claim_block)."
+  }
+]
