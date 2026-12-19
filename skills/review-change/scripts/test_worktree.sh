@@ -17,7 +17,17 @@ ok() { pass=$((pass+1)); }
 bad() { fail=$((fail+1)); echo "FAIL: $*" >&2; }
 
 scratch=$(mktemp -d /tmp/rw-test-XXXXXX)
-trap 'rm -rf "$scratch"' EXIT
+created=()
+cleanup() {
+  local wt
+  for wt in ${created[@]:-}; do
+    if [ -n "$wt" ] && [ -d "$wt" ]; then
+      "$script" remove "$repo" "$wt" >/dev/null 2>&1 || true
+    fi
+  done
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
 repo="$scratch/repo"
 mkdir "$repo" && git -C "$repo" init -q && git -C "$repo" config user.email t@t && git -C "$repo" config user.name t
 echo x >"$repo/f" && git -C "$repo" add f && git -C "$repo" commit -qm first
@@ -33,6 +43,7 @@ first_rev=$(git -C "$repo" rev-parse HEAD~1)
 foreign=$(mktemp -d)
 cd "$foreign"
 out=$("$script" create "$repo" pr144 "$first_rev" 2>/dev/null) && st=0 || st=$?
+created+=("$out")
 cd - >/dev/null
 head_rev=$(git -C "$out" rev-parse HEAD 2>/dev/null)
 if [ $st -eq 0 ] && [ -d "$out" ] && [ -z "$(git -C "$out" symbolic-ref -q HEAD 2>/dev/null)" ] \
@@ -48,6 +59,7 @@ fi
 foreign2=$(mktemp -d)
 cd "$foreign2"
 out2=$("$script" create "$repo" pr144 "$first_rev" 2>/dev/null) && st2=0 || st2=$?
+created+=("$out2")
 cd - >/dev/null
 rm -rf "$foreign" "$foreign2"
 head_rev2=$(git -C "$out2" rev-parse HEAD 2>/dev/null)

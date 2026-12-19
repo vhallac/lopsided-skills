@@ -32,7 +32,6 @@ EXEMPT = {
 }
 
 RESOLUTION_INSTRUCTION = "relative to the directory containing this SKILL.md"
-INVOKE_SCRIPT = re.compile(r"(?:python3|bash|sh|\./)\s+scripts/[\w./-]+")
 
 PLACEHOLDER = re.compile(r"<skill-directory>")
 REPO_RELATIVE = re.compile(r"(?<![\w/.])skills/[\w.-]+/scripts/")
@@ -43,6 +42,11 @@ SCRIPT_REF = re.compile(r"(?<![\w./-])scripts/([\w./-]+)")
 # preceded by prose), so the strip applies at any word boundary, not just
 # at line start.
 DOTTED_PREFIX = re.compile(r"(?<![\w/])(?:\.{1,2}/)+")
+# Script references only normalize a leading ./ — a leading ../ can never
+# resolve inside the skill root, so it is flagged as a violation instead of
+# being normalized into the bare form.
+DOT_SLASH_PREFIX = re.compile(r"(?<![\w/])(?:\./)+")
+DOTDOT_SCRIPT_REF = re.compile(r"(?<![\w/])(?:\.\./)+scripts/")
 # A leading <name>/ prefix (e.g. <skill-name>/scripts/x) is not the Agent
 # Skills relative-path form (spec form is `scripts/<file>` relative to the
 # skill root), so it is flagged as a violation wherever it appears — even
@@ -60,16 +64,39 @@ def skill_md_files():
 def script_ref_targets(md_path: Path):
     """Yield (lineno, matched-script-path) for every scripts/<file> reference.
 
-    A leading ./ or ../ is stripped from the line before matching, so a
-    dotted spelling of a real file is checked like the bare form; a leading
-    <name>/ prefix is not normalized — it is flagged separately by
-    test_no_non_spec_script_prefixes.
+    A leading ./ is stripped from the line before matching, so a dotted
+    spelling of a real file is checked like the bare form. A leading ../ is
+    NOT normalized: it is flagged as a violation by
+    test_script_refs_resolve_within_own_skill, because a path above the
+    skill root can never resolve inside it.
     """
     text = md_path.read_text(encoding="utf-8")
     for lineno, raw in enumerate(text.splitlines(), 1):
-        line = DOTTED_PREFIX.sub("", raw)
+        line = DOT_SLASH_PREFIX.sub("", raw)
         for m in SCRIPT_REF.finditer(line):
             yield lineno, m.group(1)
+
+
+def invokes_bundled_script(line: str) -> bool:
+    """True when a command-position token invokes a bundled script.
+
+    Recognized forms (after normalizing any leading ./ prefix):
+      - scripts/<file> as the command itself (executable/bare form), or
+      - python3 / python / bash / sh followed by scripts/<file>.
+    Command position: line start, or after a command separator ( ; & | ),
+    a subshell/brace, or then/do. Prose mentions are not invocations.
+    """
+    normalized = DOT_SLASH_PREFIX.sub("", line)
+    for segment in re.split(r"[;&|()]|\bthen\b|\bdo\b", normalized):
+        tokens = segment.split()
+        if not tokens:
+            continue
+        if SCRIPT_REF.search(tokens[0]):
+            return True
+        if (len(tokens) >= 2 and tokens[0] in {"python3", "python", "bash", "sh"}
+                and SCRIPT_REF.search(tokens[1])):
+            return True
+    return False
 
 
 def repo_relative_targets(md_path: Path):
@@ -121,11 +148,11 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-1/3/test_script_refs_resolve_within_own_skill
-    # claim text: every scripts/<file> reference resolves to a real file inside the referencing skill's own folder; leading ./ and ../ spellings are normalized and linted like the bare form, a leading <name>/ prefix is a violation regardless of whether its target exists, and the exempt file skills/commit-gate-wiring/reference/manifest.md (whose scripts/... entries describe the target project's gates manifest) is not linted
+    # claim text: every scripts/<file> reference resolves to a real file inside the referencing skill's own folder; a leading ./ spelling is normalized and linted like the bare form, a leading ../ spelling is itself a violation because a path above the skill root can never resolve inside it, a leading <name>/ prefix is a violation regardless of whether its target exists, and the exempt file skills/commit-gate-wiring/reference/manifest.md (whose scripts/... entries describe the target project's gates manifest) is not linted
     # scenario: Scenario: lint the skills tree —
     #   Given each scripts/<file> reference in skills/**/*.md
-    #   When checked against that skill's own scripts/ folder, with leading ./ and ../ stripped
-    #   Then every target exists
+    #   When checked against that skill's own scripts/ folder, with a leading ./ stripped and a leading ../ flagged
+    #   Then every target exists and no reference carries a leading ../
     def test_script_refs_resolve_within_own_skill(self):
         violations = []
         for md in skill_md_files():
@@ -137,6 +164,12 @@ class TestSkillScriptPaths(unittest.TestCase):
                 if parent == skill_root:
                     break
                 skill_root = parent
+            text = md.read_text(encoding="utf-8")
+            for lineno, raw in enumerate(text.splitlines(), 1):
+                if DOTDOT_SCRIPT_REF.search(raw):
+                    violations.append(
+                        f"{md.relative_to(REPO)}:{lineno}: leading ../ can never resolve inside the skill root: {raw.strip()}"
+                    )
             for lineno, target in script_ref_targets(md):
                 # target is what follows the `scripts/` prefix.
                 target = target.rstrip(".,;:)")
@@ -146,7 +179,7 @@ class TestSkillScriptPaths(unittest.TestCase):
                     )
         self.assertEqual(
             violations, [],
-            "scripts/<file> references that do not exist in the skill's own folder:",
+            "scripts/<file> references that do not exist in the skill's own folder, or carry a leading ../:",
         )
 
     # claim: 118-SC-1/3/test_no_non_spec_script_prefixes
@@ -169,11 +202,11 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-2/1/test_skills_with_scripts_state_resolution_rule
-    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); the lint enforces both presence and ordering
+    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); recognized invocation forms are a bare scripts/<file> command, a ./-prefixed scripts/<file> command, and python3/python/bash/sh followed by scripts/<file>, each in command position after leading ./ normalization; the lint enforces both presence and ordering
     # scenario: Scenario: resolution instruction present and early —
     #   Given a skill ships a scripts/ folder
     #   When its SKILL.md is read
-    #   Then it states that script paths are relative to the directory containing this SKILL.md, and the instruction line precedes the first scripts/<file> invocation
+    #   Then it states that script paths are relative to the directory containing this SKILL.md, and the instruction line precedes the first command-position scripts/<file> invocation
     def test_skills_with_scripts_state_resolution_rule(self):
         """Every skill shipping a scripts/ folder must carry the resolution instruction, before its first script invocation."""
         missing = []
@@ -195,7 +228,7 @@ class TestSkillScriptPaths(unittest.TestCase):
             )
             invocation_line = next(
                 (i for i, line in enumerate(text.splitlines(), 1)
-                 if INVOKE_SCRIPT.search(line)),
+                 if invokes_bundled_script(line)),
                 None,
             )
             if invocation_line is not None and instruction_line > invocation_line:
@@ -239,11 +272,25 @@ class TestSkillScriptPaths(unittest.TestCase):
         review_copy = REPO / "skills" / "review-change" / "scripts" / "test_rounds.py"
         self.assertTrue(publish_copy.is_file() and review_copy.is_file(),
                         "both skills must ship their own test_rounds.py copy")
-        claim_line = re.compile(r"^\s*#\s*claim(:| text:)")
+        # Strip the whole claim-block region: claim/claim-text/scenario
+        # lines plus their indented continuation lines (Given/When/Then),
+        # so only legitimate claim-block differences are tolerated.
+        claim_start = re.compile(r"^\s*#\s*claim(:| text:)|^\s*#\s*scenario:")
+        continuation = re.compile(r"^\s*#\s+\S")
         stripped = []
         for copy in (publish_copy, review_copy):
             lines = copy.read_text(encoding="utf-8").splitlines()
-            stripped.append([ln for ln in lines if not claim_line.match(ln)])
+            out = []
+            in_block = False
+            for ln in lines:
+                if claim_start.match(ln):
+                    in_block = True
+                    continue
+                if in_block and continuation.match(ln):
+                    continue
+                in_block = False
+                out.append(ln)
+            stripped.append(out)
         self.assertEqual(
             stripped[0], stripped[1],
             "publish-review and review-change test_rounds.py copies have drifted outside their claim-block region",
