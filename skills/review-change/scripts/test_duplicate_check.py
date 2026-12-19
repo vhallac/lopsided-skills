@@ -122,3 +122,112 @@ def test_threshold_five_normalized_lines_report_no_candidate():
 def test_overlap_self_overlapping_copy_is_not_a_candidate():
     text = render(["same repeated line"] * 7)
     assert dc.find_candidates([("a.txt", text)]) == []
+
+
+def write_file(tmp_path, name, lines):
+    path = tmp_path / name
+    path.write_text(render(lines), encoding="utf-8")
+    return str(path)
+
+
+# claim: issue-125-SC-3/2/test_file_set_names_both_locations_for_a_shared_block
+# claim text: two named files sharing a 6-normalized-line block scanned in
+#   file-set mode yield one candidate naming both file locations with line ranges
+# scenario: Scenario: Candidate reported for a pair in file-set mode
+#   Given two named files sharing a 6-normalized-line block
+#   When the maintainer runs the checker with --files file1 file2
+#   Then a candidate is reported naming both file locations and line ranges
+#   And the run exits 0
+def test_file_set_names_both_locations_for_a_shared_block(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK)
+    report = dc.scan_files([a, b])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert locs(candidate) == [(a, 1, 8), (b, 1, 8)]
+
+
+# claim: issue-125-SC-3/2/test_file_set_disjoint_copies_within_one_file_are_a_pair
+# claim text: file-set mode counts two disjoint copies of a block within one
+#   named file as a pair naming both locations (assumption A-1), while a copy
+#   overlapping its own location stays excluded by the core
+# scenario: Scenario: Candidate reported for a pair in file-set mode
+#   Given two named files sharing a 6-normalized-line block
+#   When the maintainer runs the checker with --files file1 file2
+#   Then a candidate is reported naming both file locations and line ranges
+def test_file_set_disjoint_copies_within_one_file_are_a_pair(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK + ["# separator line"] + BLOCK)
+    report = dc.scan_files([a])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert locs(candidate) == [(a, 1, 8), (a, 10, 17)]
+
+
+# claim: issue-125-SC-4/3/test_report_shows_locations_preview_and_closing_summary
+# claim text: the report lists every location as path plus line range, a
+#   preview of the shared block's first lines only, and ends with a closing
+#   summary of the candidate count
+# scenario: Scenario: Report shows locations, preview and closing summary
+#   Given a scan that finds candidates
+#   When the maintainer runs the checker
+#   Then each candidate block carries every location as path with line range
+#   And a preview of the shared block first lines
+#   And the report ends with a closing summary of the candidate count
+def test_report_shows_locations_preview_and_closing_summary(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK)
+    assert dc.render_report(dc.scan_files([a, b])) == "\n".join([
+        f"{a}:1-8",
+        f"{b}:1-8",
+        "  alpha line one",
+        "  bravo line two",
+        "  charlie line three",
+        "",
+        "1 duplicated block found",
+    ])
+
+
+# claim: issue-125-EXT-1/E1/test_skip_missing_or_undecodable_file_is_noted
+# claim text: in file-set mode a missing or non-UTF-8 file is skipped, the
+#   closing summary notes both skips, and the scan still completes over the
+#   remaining files
+# scenario: Scenario: Missing or undecodable file is skipped and noted
+#   Given a named file that is missing or not decodable as text
+#   When the maintainer runs the checker with --files
+#   Then the file is skipped
+#   And the summary notes the skip
+#   And the scan completes with exit 0
+def test_skip_missing_or_undecodable_file_is_noted(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK)
+    missing = str(tmp_path / "missing.txt")
+    binary = tmp_path / "binary.dat"
+    binary.write_bytes(b"\xff\xfe\x00 not utf-8 \xfa")
+    report = dc.scan_files([a, missing, str(binary), b])
+    assert len(report.candidates) == 1
+    assert [(s.path, s.reason) for s in report.skipped] == [
+        (missing, "not found"),
+        (str(binary), "not decodable as text"),
+    ]
+    assert dc.render_report(report).endswith(
+        f"1 duplicated block found; skipped: "
+        f"{missing} (not found), {binary} (not decodable as text)"
+    )
+
+
+# claim: issue-125-EXT-2/E2/test_clean_file_set_reports_no_duplicated_blocks_found
+# claim text: a file set with no repeated 6-normalized-line block renders the
+#   message "no duplicated blocks found" and the scan completes
+# scenario: Scenario: Clean scan reports "no duplicated blocks found"
+#   Given a diff or file set with no repeated block of 6 normalized lines
+#   When the maintainer runs the checker
+#   Then the report says "no duplicated blocks found"
+#   And the run exits 0
+def test_clean_file_set_reports_no_duplicated_blocks_found(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK[:6])
+    b = write_file(tmp_path, "b.txt", BLOCK[2:8])
+    report = dc.scan_files([a, b])
+    assert report.candidates == ()
+    assert dc.render_report(report) == "no duplicated blocks found"

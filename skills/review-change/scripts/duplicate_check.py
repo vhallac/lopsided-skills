@@ -144,3 +144,88 @@ def find_candidates(documents: Iterable[tuple[str, str]]) -> list[Candidate]:
     ]
     candidates.sort(key=lambda c: (c.locations, c.lines))
     return candidates
+
+
+PREVIEW_LINES = 3
+
+
+@dataclass(frozen=True)
+class SkippedFile:
+    """A named file that could not become a scan document, with its reason."""
+
+    path: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class ScanReport:
+    """Result of one completed scan: candidates plus the files it skipped."""
+
+    candidates: tuple[Candidate, ...]
+    skipped: tuple[SkippedFile, ...]
+
+
+def _read_text(path: str) -> tuple[str | None, str | None]:
+    """Read a file strictly as UTF-8; return (text, None) or (None, reason)."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read(), None
+    except FileNotFoundError:
+        return None, "not found"
+    except UnicodeDecodeError:
+        return None, "not decodable as text"
+    except OSError as exc:
+        return None, f"not readable ({exc.strerror or exc})"
+
+
+def scan_files(paths: Iterable[str]) -> ScanReport:
+    """Collect candidates over the named files (the --files mode corpus).
+
+    Missing or non-decodable files are skipped and recorded with their reason;
+    every other file becomes one document for find_candidates, which excludes
+    self-overlapping locations while keeping disjoint pairs within one file.
+    A completed scan is just this function returning -- it never raises for a
+    bad file.
+    """
+    documents: list[tuple[str, str]] = []
+    skipped: list[SkippedFile] = []
+    for path in paths:
+        text, reason = _read_text(path)
+        if reason is not None:
+            skipped.append(SkippedFile(path, reason))
+        else:
+            documents.append((path, text))
+    return ScanReport(
+        candidates=tuple(find_candidates(documents)),
+        skipped=tuple(skipped),
+    )
+
+
+def render_report(report: ScanReport) -> str:
+    """Render the shared report shape: one block per candidate, summary last.
+
+    Each candidate block lists every location as path plus line range, then a
+    preview of the shared block's first PREVIEW_LINES lines. The closing
+    summary names the candidate count (or the message "no duplicated blocks
+    found" when clean) and notes every skipped file.
+    """
+    parts: list[str] = []
+    for candidate in report.candidates:
+        for loc in candidate.locations:
+            parts.append(f"{loc.path}:{loc.start_line}-{loc.end_line}")
+        parts.extend(f"  {line}" for line in candidate.lines[:PREVIEW_LINES])
+        parts.append("")
+    parts.append(_summary_line(report))
+    return "\n".join(parts)
+
+
+def _summary_line(report: ScanReport) -> str:
+    count = len(report.candidates)
+    if count == 0:
+        head = "no duplicated blocks found"
+    else:
+        head = f"{count} duplicated block{'' if count == 1 else 's'} found"
+    if report.skipped:
+        notes = ", ".join(f"{s.path} ({s.reason})" for s in report.skipped)
+        return f"{head}; skipped: {notes}"
+    return head
