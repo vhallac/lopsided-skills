@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Behavioral tests for the advisory shared-material candidate lint.
+
+Refs: issue #124, tests/lint_shared_material.py (the lint under test),
+.todo/specs/issue-124-candidate-lint.feature (claim blocks emitted from the
+scratchpad scenarios), .todo/findings.md (maintainer scope decisions 1-3).
+
+The lint surfaces unregistered shared-material candidates: file pairs under
+skills/ sharing a block of >= MIN_COMMON_BLOCK (6, pinned tuning constant)
+consecutive normalized lines, minus registry-carried and excluded pairs.
+These tests pin the observable behavior with temp-dir fixtures; the acceptance
+test additionally runs the lint on the real tree, prints its full report, and
+asserts only the exit status (the advisory contract: findings never fail).
+
+Run: python3 tests/test_lint_shared_material.py
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import lint_shared_material as lint
+
+REPO = Path(__file__).resolve().parent.parent
+LINT_SCRIPT = REPO / "tests" / "lint_shared_material.py"
+
+CLEAN_MESSAGE = "no unregistered shared-material candidates"
+
+# Six normalized lines (>=4 chars each after trimming) forming the shared
+# block candidates are made of; the threshold 6 is the pinned tuning constant.
+SHARED_BLOCK = [
+    "shared block line one of the candidate pair",
+    "shared block line two of the candidate pair",
+    "shared block line three of the candidate pair",
+    "shared block line four of the candidate pair",
+    "shared block line five of the candidate pair",
+    "shared block line six of the candidate pair",
+]
+
+
+def doc_with(block, filler="unique filler text for this document only"):
+    """A markdown-ish document carrying the shared block plus unique filler."""
+    return "\n".join([filler] + block + [filler + " tail"]) + "\n"
+
+
+def run_lint_on(repo):
+    """Run lint.run(repo); return (report_text, exit_status)."""
+    return lint.run(repo)
+
+
+class LintFixture(unittest.TestCase):
+    """Base: builds throwaway repos with a copied lint and skills/ fixtures."""
+
+    def make_repo(self, skills=None, registry=None):
+        """Create a temp repo root; returns its Path.
+
+        skills maps repo-relative paths (e.g. skills/alpha/SKILL.md) to text
+        content (or raw bytes). registry is written verbatim as
+        tests/shared-material.json when given.
+        """
+        root = Path(tempfile.mkdtemp(prefix="issue-124-lint-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "tests").mkdir()
+        shutil.copy(LINT_SCRIPT, root / "tests" / "lint_shared_material.py")
+        for relpath, content in (skills or {}).items():
+            path = root / relpath
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(content, bytes):
+                path.write_bytes(content)
+            else:
+                path.write_text(content)
+        if registry is not None:
+            (root / "tests" / "shared-material.json").write_text(
+                json.dumps(registry))
+        return root
+
+    def run_subprocess_lint(self, repo):
+        """Run the copied lint as a subprocess; return CompletedProcess."""
+        return subprocess.run(
+            [sys.executable, str(repo / "tests" / "lint_shared_material.py")],
+            capture_output=True, text=True, timeout=60)
+
+
+class TestScenarioScenarios(LintFixture):
+
+    # claim: issue-124-candidate-lint-SC-1/1/test_acceptance_runs_lint_on_real_tree
+    def test_acceptance_runs_lint_on_real_tree(self):
+        """SC-1: the acceptance verification runs the lint on the real tree,
+        prints its full report, and the run still passes."""
+        proc = subprocess.run(
+            [sys.executable, str(LINT_SCRIPT)],
+            capture_output=True, text=True, timeout=60)
+        # Print the full report so the verification run shows it.
+        sys.stdout.write(proc.stdout)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    # claim: issue-124-candidate-lint-SC-2/2/test_near_identical_pair_warns
+    def test_near_identical_pair_warns(self):
+        """SC-2: two unregistered cross-skill files sharing 6 normalized lines
+        produce a warning naming both files with line ranges and a preview."""
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/beta/NOTES.md": doc_with(SHARED_BLOCK, "beta filler text"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn("skills/alpha/SKILL.md", report)
+        self.assertIn("skills/beta/NOTES.md", report)
+        self.assertIn("lines 2-7", report)
+        self.assertIn("shared block (first 3 of 6 normalized lines):", report)
+        for line in SHARED_BLOCK[:3]:
+            self.assertIn("| {}".format(line), report)
+        self.assertNotIn(CLEAN_MESSAGE, report)
+
+    # claim: issue-124-candidate-lint-SC-3/2/test_registered_pair_suppressed
+    def test_registered_pair_suppressed(self):
+        """SC-3: a pair named by one registry entry at the entry path is
+        suppressed — the drift test owns it."""
+        registry = [{
+            "id": "fixture-shared-table",
+            "kind": "fragment",
+            "carriers": ["alpha", "beta"],
+            "note": "test fixture entry",
+        }]
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/beta/SKILL.md": doc_with(SHARED_BLOCK, "beta filler text"),
+        }, registry=registry)
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertNotIn("skills/alpha/SKILL.md", report.split("Summary:")[0])
+        self.assertIn(CLEAN_MESSAGE, report)
+
+    # claim: issue-124-candidate-lint-SC-4/2/test_excluded_pair_not_warned
+    def test_excluded_pair_not_warned(self):
+        """SC-4: a pair on the exclusion list is not warned. The mechanism is
+        exercised on a fixture pair (the real worktree.sh seed is suppressed by
+        scope rule 3 — scripts are out of scope — and its documented reason is
+        checked below)."""
+        pair = ("skills/alpha/SKILL.md", "skills/beta/NOTES.md")
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/beta/NOTES.md": doc_with(SHARED_BLOCK, "beta filler text"),
+        }, registry=[])
+        # Baseline: without exclusion the pair warns.
+        report, _ = run_lint_on(repo)
+        self.assertNotIn(CLEAN_MESSAGE, report)
+        # With the pair excluded: no warning.
+        original = lint.EXCLUDED_PAIRS
+        self.addCleanup(setattr, lint, "EXCLUDED_PAIRS", original)
+        lint.EXCLUDED_PAIRS = {**original, frozenset(pair): "fixture reason"}
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn(CLEAN_MESSAGE, report)
+        # The real seed pair stays registered with a documented reason.
+        seed = frozenset((
+            "skills/review-change/scripts/worktree.sh",
+            "skills/worktree-management/scripts/worktree.sh",
+        ))
+        self.assertIn(seed, lint.EXCLUDED_PAIRS)
+        self.assertTrue(lint.EXCLUDED_PAIRS[seed].strip())
+
+    # claim: issue-124-candidate-lint-SC-5/3/test_report_content_and_summary
+    def test_report_content_and_summary(self):
+        """SC-5: every warning lists both paths, line ranges, the shared-block
+        preview, and the disposition reminder; a closing summary is printed."""
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/beta/NOTES.md": doc_with(SHARED_BLOCK, "beta filler text"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn("WARNING: possible unregistered shared material", report)
+        self.assertIn("disposition: register via tests/shared-material.json,"
+                      " deduplicate by hand, or leave", report)
+        self.assertIn("Summary: 1 candidate pair(s);", report)
+
+    # claim: issue-124-candidate-lint-SC-6/4/test_findings_never_fail_the_run
+    def test_findings_never_fail_the_run(self):
+        """SC-6: candidates present, the exit status is still 0 — a warning
+        can never fail a verification run."""
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/beta/NOTES.md": doc_with(SHARED_BLOCK, "beta filler text"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertNotIn(CLEAN_MESSAGE, report)
+        proc = self.run_subprocess_lint(repo)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    # claim: issue-124-candidate-lint-EXT-1/E2.a/test_clean_tree_message
+    def test_clean_tree_message(self):
+        """EXT-1: with no candidate pairs remaining, the clean message prints."""
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/beta/NOTES.md": doc_with(["distinct line for beta only one",
+                                              "distinct line for beta only two"],
+                                             "beta filler text"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn(CLEAN_MESSAGE, report)
+
+    # claim: issue-124-candidate-lint-EXT-2/E2.b/test_non_decodable_skipped
+    def test_non_decodable_skipped(self):
+        """EXT-2: a file under skills/ that is not decodable text is skipped
+        and the skip is noted in the summary."""
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/beta/binary.md": b"\xff\xfe\x00\x01not utf-8\x80\x81",
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn("1 non-decodable file(s) skipped", report)
+        self.assertIn("skills/beta/binary.md", report)
+
+    # claim: issue-124-candidate-lint-EXT-3/E3.a/test_malformed_registry_fails
+    def test_malformed_registry_fails(self):
+        """EXT-3: a malformed registry is an internal error — reported and
+        nonzero exit status."""
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+        })
+        (repo / "tests" / "shared-material.json").write_text("[{oops")
+        proc = self.run_subprocess_lint(repo)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("internal error", proc.stderr)
+
+
+class TestScopeRules(LintFixture):
+    """Maintainer decisions (findings.md, 2026-12-19): 1. cross-skill pairs
+    only; 2. test files excluded from detection; 3. script-to-script pairs
+    out of scope. No new claim ids — the decision record is the anchor."""
+
+    # anchored: findings.md decision | unit-002 (maintainer scope rule 1)
+    def test_same_skill_pair_never_warns(self):
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+            "skills/alpha/NOTES.md": doc_with(SHARED_BLOCK, "alpha filler text"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn(CLEAN_MESSAGE, report)
+
+    # anchored: findings.md decision | unit-002 (maintainer scope rule 2)
+    def test_test_files_excluded(self):
+        repo = self.make_repo(skills={
+            "skills/alpha/test_helper.py": doc_with(SHARED_BLOCK, "alpha filler"),
+            "skills/beta/test_helper.py": doc_with(SHARED_BLOCK, "beta filler"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn(CLEAN_MESSAGE, report)
+
+    # anchored: findings.md decision | unit-002 (maintainer scope rule 3)
+    def test_script_script_pairs_excluded(self):
+        repo = self.make_repo(skills={
+            "skills/alpha/scripts/tool.sh": doc_with(SHARED_BLOCK, "alpha script"),
+            "skills/beta/scripts/tool.sh": doc_with(SHARED_BLOCK, "beta script"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn(CLEAN_MESSAGE, report)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
