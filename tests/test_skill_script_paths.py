@@ -96,9 +96,10 @@ def invokes_bundled_script(line: str) -> bool:
         immediately after a command separator ( ; & && || ), a subshell/brace
         group, or then/do.
 
-    Command separators deliberately exclude a single `|`: markdown table
-    rows and backticked prose mentions (`scripts/x`) are NOT invocations
-    (PR 119 round 7, R7.F1).
+    Command separators deliberately exclude a single `|`, so a bare
+    `scripts/<file>` mention in a markdown table row or backticked prose is
+    NOT an invocation (PR 119 round 7, R7.F1). A runner-prefixed reference
+    is matched anywhere in the line, including inside a table cell.
     """
     normalized = DOT_SLASH_PREFIX.sub("", line)
     if RUNNER_INVOCATION.search(normalized):
@@ -213,7 +214,7 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-2/1/test_skills_with_scripts_state_resolution_rule
-    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); recognized invocation forms are (i) python3/python/bash/sh followed by scripts/<file>, recognized anywhere in the line including inside prose and inline code, and (ii) a bare scripts/<file> token in command position — line start or after ; & && || then/do; markdown table cells and backticked prose mentions are not invocations; leading ./ normalization applies; the lint enforces both presence and ordering
+    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); recognized invocation forms are (i) python3/python/bash/sh followed by scripts/<file>, recognized anywhere in the line including inside prose and inline code, and (ii) a bare scripts/<file> token in command position — line start or after ; & && || then/do; a bare scripts/<file> mention in a markdown table cell or backticked prose is not an invocation, while the runner form is recognized anywhere including table cells; leading ./ normalization applies; the lint enforces both presence and ordering
     # scenario: Scenario: resolution instruction present and early —
     #   Given a skill ships a scripts/ folder
     #   When its SKILL.md is read
@@ -258,15 +259,17 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-2/2/test_detector_recognizes_invocation_forms
-    # claim text: invokes_bundled_script classifies exactly the genuine bundled-script invocation forms: a runner (python3/python/bash/sh) + scripts/<file> anywhere in the line including inside prose and inline code, ./-prefixed spellings, and a bare scripts/<file> at command position (line start or after ; & && || then/do); markdown table cells, backticked bare mentions, and plain prose mentions are not invocations
+    # claim text: invokes_bundled_script classifies exactly the genuine bundled-script invocation forms: a runner (python3/python/bash/sh) + scripts/<file> anywhere in the line including inside prose and inline code, ./-prefixed spellings, and a bare scripts/<file> at command position (line start or after ; & && || then/do); a bare scripts/<file> mention in a markdown table cell, backticked, or plain prose is not an invocation, while a runner-prefixed reference is recognized anywhere including table cells
     # scenario: Scenario: detector classification —
     #   Given representative lines covering each form
     #   When classified by invokes_bundled_script
-    #   Then runner-form and command-position lines invoke; table rows, backticked mentions, and prose do not
+    #   Then runner-form and command-position lines invoke; bare table-row, backticked, and prose mentions do not
     def test_detector_recognizes_invocation_forms(self):
         positives = [
             # the prose/backtick runner form R7.F1 reported missed
             ("Run it as `python3 scripts/contracts-cli.py <command>`"),
+            # runner form inside a markdown table cell: R7.F1 recognizes it anywhere
+            ("| `python3 scripts/contracts-cli.py <command>` | runs a command |"),
             ("Run it as `python3 ./scripts/contracts-cli.py <command>`"),
             ("python3 ./scripts/contracts-cli.py init"),
             ("scripts/contracts-cli.py init"),
