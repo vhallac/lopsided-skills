@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint: skill script references must follow the Agent Skills convention.
 
-Refs: issue #118, decision 017 (design/decisions/017-skill-script-relative-paths.md).
+Refs: issue #118, decision 018 (design/decisions/018-skill-script-relative-paths.md).
 
 Rules over skills/**/*.md:
   (a) no `<skill-directory>` placeholder references;
@@ -140,7 +140,7 @@ class TestSkillScriptPaths(unittest.TestCase):
                     violations.append(f"{md.relative_to(REPO)}:{lineno}: {line.strip()}")
         self.assertEqual(
             violations, [],
-            "<skill-directory> placeholder references found (decision 017 forbids them):",
+            "<skill-directory> placeholder references found (decision 018 forbids them):",
         )
 
     # claim: 118-SC-1/2/test_no_repo_relative_script_paths
@@ -214,7 +214,7 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-2/1/test_skills_with_scripts_state_resolution_rule
-    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); recognized invocation forms are (i) python3/python/bash/sh followed by scripts/<file>, recognized anywhere in the line including inside prose and inline code, and (ii) a bare scripts/<file> token in command position — line start or after ; & && || then/do; a bare scripts/<file> mention in a markdown table cell or backticked prose is not an invocation, while the runner form is recognized anywhere including table cells; leading ./ normalization applies; the lint enforces both presence and ordering
+    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 018); recognized invocation forms are (i) python3/python/bash/sh followed by scripts/<file>, recognized anywhere in the line including inside prose and inline code, and (ii) a bare scripts/<file> token in command position — line start or after ; & && || then/do; a bare scripts/<file> mention in a markdown table cell or backticked prose is not an invocation, while the runner form is recognized anywhere including table cells; leading ./ normalization applies; the lint enforces both presence and ordering
     # scenario: Scenario: resolution instruction present and early —
     #   Given a skill ships a scripts/ folder
     #   When its SKILL.md is read
@@ -255,7 +255,7 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
         self.assertEqual(
             late, [],
-            "skills whose resolution instruction follows the first script invocation (decision 017 requires it before):",
+            "skills whose resolution instruction follows the first script invocation (decision 018 requires it before):",
         )
 
     # claim: 118-SC-2/2/test_detector_recognizes_invocation_forms
