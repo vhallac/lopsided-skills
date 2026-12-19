@@ -2,11 +2,13 @@
 """Drift test: registry-named shared material must stay complete and identical.
 
 Refs: issue #123, decision 017 (self-containment — extended by design's
-decision 018), tests/shared-material.json (the external registry).
+decision 019), tests/shared-material.json (the external registry).
 
 The registry names, per entry, an item shared between skills (a file at a
 path relative to each carrier's skill root, or a markdown heading whose body
-must match verbatim) and the skill directories that carry it. Shared material
+must match verbatim — the heading's carrier file is named by the entry's
+optional `path`, defaulting to `SKILL.md`) and the skill directories that
+carry it. Shared material
 is duplicated into each carrier and never cross-referenced; this test verifies
 that duplication stays honest:
 
@@ -23,6 +25,7 @@ Run: python3 tests/test_shared_material.py
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -80,6 +83,12 @@ def load_registry(raw):
                 violations.append(
                     f"{label}: fragment entries need a non-empty 'heading', "
                     f"got {heading!r}")
+            path = entry.get("path")
+            if path is not None and (
+                    not isinstance(path, str) or not path.strip()):
+                violations.append(
+                    f"{label}: fragment 'path' must be a non-empty string "
+                    f"when present, got {path!r}")
         else:
             path = entry.get("path")
             if not isinstance(path, str) or not path.strip():
@@ -99,17 +108,43 @@ def read_text_normalized(path):
             .replace("\r\n", "\n").replace("\r", "\n"))
 
 
+FENCE_RUN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def fenced_line_flags(lines):
+    """Return one flag per line: True for lines inside a fenced code block
+    (the fence delimiter lines included). Fence state is tracked so `#`-like
+    lines inside fences are never mistaken for headings."""
+    flags = [False] * len(lines)
+    fence_char = None
+    for i, line in enumerate(lines):
+        match = FENCE_RUN.match(line)
+        if fence_char is None:
+            if match:
+                fence_char = match.group(1)[0]
+                flags[i] = True
+        else:
+            flags[i] = True
+            if (match and match.group(1)[0] == fence_char
+                    and not line[match.end():].strip()):
+                fence_char = None
+    return flags
+
+
 def extract_heading_body(text, heading):
     """Return the body under `heading`: everything after the heading line up
     to the next heading of level <= the matched heading's level. None if the
-    heading is absent."""
+    heading is absent. Lines inside fenced code blocks never start or end a
+    body (`#`-like lines there are not headings)."""
     lines = text.splitlines()
+    fenced = fenced_line_flags(lines)
     target_level = None
     start = None
     wanted = heading.strip()
     for i, line in enumerate(lines):
-        if HEADING.match(line) and (
-                line.strip() == wanted
+        if fenced[i] or not HEADING.match(line):
+            continue
+        if (line.strip() == wanted
                 or line.strip().lstrip("#").strip() == wanted):
             target_level = len(line) - len(line.lstrip("#"))
             start = i + 1
@@ -118,11 +153,12 @@ def extract_heading_body(text, heading):
         return None
     end = len(lines)
     for j in range(start, len(lines)):
-        if HEADING.match(lines[j]):
-            level = len(lines[j]) - len(lines[j].lstrip("#"))
-            if level <= target_level:
-                end = j
-                break
+        if fenced[j] or not HEADING.match(lines[j]):
+            continue
+        level = len(lines[j]) - len(lines[j].lstrip("#"))
+        if level <= target_level:
+            end = j
+            break
     return "\n".join(lines[start:end])
 
 
@@ -145,10 +181,10 @@ def identity_violations(repo_root, registry):
                     f"{eid}: carrier skill directory does not exist: {skill_root}")
                 continue
             if entry["kind"] == "fragment":
-                target = skill_root / "SKILL.md"
+                target = skill_root / entry.get("path", "SKILL.md")
                 if not target.is_file():
                     violations.append(
-                        f"{eid}: carrier {carrier} has no SKILL.md to hold the fragment")
+                        f"{eid}: carrier {carrier} has no {target} to hold the fragment")
                     continue
                 body = extract_heading_body(
                     read_text_normalized(target), entry["heading"])
@@ -191,7 +227,9 @@ def build_fixture_tree(tmpdir, entries):
             skill_root = root / "skills" / carrier
             skill_root.mkdir(parents=True, exist_ok=True)
             if entry["kind"] == "fragment":
-                (skill_root / "SKILL.md").write_text(
+                target = skill_root / entry.get("path", "SKILL.md")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
                     f"# {carrier}\n\n{entry['heading']}\n\nbody text\n",
                     encoding="utf-8")
             else:
@@ -205,12 +243,15 @@ class TestSharedMaterial(unittest.TestCase):
     def setUp(self):
         self.registry = load_registry(
             json.loads(REGISTRY.read_text(encoding="utf-8")))
-        # Snapshot tree files so the never-rewrites check can detect accidental
-        # mutation of real files during this run.
+        # Snapshot tree files (modification time and content hash) so the
+        # never-rewrites check can detect accidental mutation of real files
+        # during this run — including a rewrite that restores mtimes.
         self.snapshot = {}
         for path in sorted(REPO.rglob("*")):
             if path.is_file() and ".git" not in path.parts:
-                self.snapshot[path] = path.stat().st_mtime_ns
+                self.snapshot[path] = (
+                    path.stat().st_mtime_ns,
+                    hashlib.sha256(path.read_bytes()).hexdigest())
 
     # claim: 123-SC-1/1/test_carriers_carry_identical_registered_items
     # claim text: every carrier named in the registry exists under skills/ and carries an identical copy of the registered item — file kinds byte-for-byte, fragment kinds as verbatim heading+body (line endings normalized only)
@@ -295,18 +336,75 @@ class TestSharedMaterial(unittest.TestCase):
         self.assertIn("probe-fragment", violations[0])
         self.assertIn("beta", violations[0])
         self.assertIn("verbatim bodies differ", violations[0])
+        # Falsifier: `#`-like lines inside a fenced code block are not
+        # headings; drift below the fence must still be reported.
+        fenced = {"id": "probe-fenced", "kind": "fragment", "heading": heading,
+                  "carriers": ["alpha", "beta"], "note": "falsification fixture"}
+        build_fixture_tree(tmpdir, [fenced])
+        for carrier, secret in (("alpha", "secret A"), ("beta", "secret B")):
+            (root / "skills" / carrier / "SKILL.md").write_text(
+                f"# {carrier}\n\n{heading}\n\n```sh\n# not a heading\n```\n\n"
+                f"{secret}\n", encoding="utf-8")
+        violations = identity_violations(root, [fenced])
+        self.assertEqual(
+            len(violations), 1,
+            f"drift below a fenced block must be reported, got: {violations}")
+        self.assertIn("probe-fenced", violations[0])
+        self.assertIn("beta", violations[0])
+        # Falsifier: a deeper subheading stays inside the compared body;
+        # drift under `### Sub` must be reported.
+        sub = {"id": "probe-sub", "kind": "fragment", "heading": heading,
+               "carriers": ["alpha", "beta"], "note": "falsification fixture"}
+        build_fixture_tree(tmpdir, [sub])
+        for carrier, secret in (("alpha", "secret A"), ("beta", "secret B")):
+            (root / "skills" / carrier / "SKILL.md").write_text(
+                f"# {carrier}\n\n{heading}\n\n### Sub\n\n{secret}\n",
+                encoding="utf-8")
+        violations = identity_violations(root, [sub])
+        self.assertEqual(
+            len(violations), 1,
+            f"drift under a deeper subheading must be reported, got: {violations}")
+        self.assertIn("probe-sub", violations[0])
+        self.assertIn("beta", violations[0])
+        # Falsifier: a fragment registered at a non-default carrier file
+        # (optional 'path') is extracted from there and drift-reported.
+        offpath = {"id": "probe-fragment-path", "kind": "fragment",
+                   "heading": heading, "path": "reference/shared.md",
+                   "carriers": ["alpha", "beta"], "note": "falsification fixture"}
+        load_registry([offpath])
+        build_fixture_tree(tmpdir, [offpath])
+        for carrier, secret in (("alpha", "secret A"), ("beta", "secret B")):
+            target = root / "skills" / carrier / "reference" / "shared.md"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                f"# {carrier}\n\n{heading}\n\n{secret}\n", encoding="utf-8")
+        violations = identity_violations(root, [offpath])
+        self.assertEqual(
+            len(violations), 1,
+            f"drift in a non-default fragment file must be reported, got: {violations}")
+        self.assertIn("probe-fragment-path", violations[0])
+        self.assertIn("beta", violations[0])
+        # The missing-file report names the actual target file.
+        (root / "skills" / "beta" / "reference" / "shared.md").unlink()
+        violations = identity_violations(root, [offpath])
+        self.assertTrue(
+            any("probe-fragment-path" in v and "reference/shared.md" in v
+                for v in violations),
+            f"missing-file report must name the target path, got: {violations}")
 
     # claim: 123-SC-5/1/test_never_rewrites_tree_files
-    # claim text: running the drift test modifies no file in the tree — every pre-existing file's modification time is unchanged afterwards (this test reads only; its fixtures live in a temp dir)
+    # claim text: running the drift test modifies no file in the tree — every pre-existing file's modification time and content are unchanged afterwards (this test reads only; its fixtures live in a temp dir)
     # scenario: Scenario: 123-SC-5/1 — The drift test never rewrites files
     #   When the drift test runs against the tree
     #   Then no file in the tree is modified afterwards
     def test_never_rewrites_tree_files(self):
-        # Exercise the real-tree check once more, then confirm mtimes intact.
+        # Exercise the real-tree check once more, then confirm mtimes and
+        # content intact (a rewrite that restores mtimes is still a rewrite).
         identity_violations(REPO, self.registry)
         mutated = []
-        for path, mtime in self.snapshot.items():
-            if not path.exists() or path.stat().st_mtime_ns != mtime:
+        for path, (mtime, digest) in self.snapshot.items():
+            if (not path.exists() or path.stat().st_mtime_ns != mtime
+                    or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
                 mutated.append(str(path.relative_to(REPO)))
         self.assertEqual(mutated, [],
                          "drift test rewrote tree files (it must never write):")
@@ -329,12 +427,6 @@ class TestSharedMaterial(unittest.TestCase):
         self.assertIn("probe-no-path", message,
                       "malformed-entry report must name the offending entry")
         self.assertIn("'path'", message)
-
-    def test_committed_registry_is_well_formed(self):
-        try:
-            load_registry(json.loads(REGISTRY.read_text(encoding="utf-8")))
-        except AssertionError as exc:
-            self.fail(str(exc))
 
 
 if __name__ == "__main__":
