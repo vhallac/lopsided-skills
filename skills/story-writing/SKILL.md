@@ -6,7 +6,7 @@ auto-activation: Writing implementation stories, designing story specifications,
 
 # Story Writing
 
-Prerequisite: read the [use-case-writing](../use-case-writing) skill first, then read the appropriate style file (`cockburn-style.md` or `pseudo-code-style.md`).
+Prerequisite: read the use-case-writing skill first, then read the appropriate style file (`cockburn-style.md` or `pseudo-code-style.md`).
 
 This document layers project-specific conventions on top.
 
