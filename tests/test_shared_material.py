@@ -114,20 +114,23 @@ FENCE_RUN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 def fenced_line_flags(lines):
     """Return one flag per line: True for lines inside a fenced code block
     (the fence delimiter lines included). Fence state is tracked so `#`-like
-    lines inside fences are never mistaken for headings."""
+    lines inside fences are never mistaken for headings. Per CommonMark a
+    fence closes only on the same delimiter character with a run at least as
+    long as the opener, so a shorter nested run stays inside the block."""
     flags = [False] * len(lines)
-    fence_char = None
+    fence = None  # (delimiter char, opener run length) while a fence is open
     for i, line in enumerate(lines):
         match = FENCE_RUN.match(line)
-        if fence_char is None:
+        if fence is None:
             if match:
-                fence_char = match.group(1)[0]
+                fence = (match.group(1)[0], len(match.group(1)))
                 flags[i] = True
         else:
             flags[i] = True
-            if (match and match.group(1)[0] == fence_char
+            if (match and match.group(1)[0] == fence[0]
+                    and len(match.group(1)) >= fence[1]
                     and not line[match.end():].strip()):
-                fence_char = None
+                fence = None
     return flags
 
 
@@ -350,6 +353,23 @@ class TestSharedMaterial(unittest.TestCase):
             len(violations), 1,
             f"drift below a fenced block must be reported, got: {violations}")
         self.assertIn("probe-fenced", violations[0])
+        self.assertIn("beta", violations[0])
+        # Falsifier (R2.F1): a short delimiter run inside a longer fence does
+        # not close the fence; a `#`-like line below the nested run stays
+        # inside the block and drift beneath it must still be reported.
+        nested = {"id": "probe-nested-fence", "kind": "fragment",
+                  "heading": heading, "carriers": ["alpha", "beta"],
+                  "note": "falsification fixture"}
+        build_fixture_tree(tmpdir, [nested])
+        for carrier, secret in (("alpha", "secret A"), ("beta", "secret B")):
+            (root / "skills" / carrier / "SKILL.md").write_text(
+                f"# {carrier}\n\n{heading}\n\n````text\n```\n# inner run\n\n"
+                f"{secret}\n```\n````\n", encoding="utf-8")
+        violations = identity_violations(root, [nested])
+        self.assertEqual(
+            len(violations), 1,
+            f"a 3-run inside a 4-run fence must not close it, got: {violations}")
+        self.assertIn("probe-nested-fence", violations[0])
         self.assertIn("beta", violations[0])
         # Falsifier: a deeper subheading stays inside the compared body;
         # drift under `### Sub` must be reported.
