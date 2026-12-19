@@ -3,6 +3,7 @@
 Each index line carries the decision's latest amendment date, updated in the
 same commit as the amending change (precedent: `e65003e`).
 
+018 — skill-script-relative-paths — accepted
 017 — contract-authoring-plan-work — proposed
 016 — agent-mailbox-extension-architecture — accepted (amended 2026-11-14)
 015 — offline-review-target — accepted

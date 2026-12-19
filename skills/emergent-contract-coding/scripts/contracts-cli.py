@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Launcher for the contracts CLI so it can be invoked from anywhere:
-`python3 <skill-directory>/scripts/contracts-cli.py <subcommand> ...`
+`python3 scripts/contracts-cli.py <subcommand> ...` (path relative to the
+skill folder containing SKILL.md).
 
 Equivalent to `python3 -m contracts` with the scripts directory on sys.path.
 """

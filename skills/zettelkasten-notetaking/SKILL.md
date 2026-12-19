@@ -17,9 +17,7 @@ A two-file note system designed for LLM maintainers: small, greppable, and alway
 
 The presence of `.notes/zettel-index.md` in the project activates this skill.
 
-## Paths
-
-`<skill-directory>` means the directory containing this SKILL.md, wherever your agent installed it (user-level, project-level, or per-agent — locations vary). Never guess a fixed absolute path for it; always use the placeholder. The notes store itself lives under `<project-root>/.notes/`, independent of the skill's location.
+Paths like `scripts/store.py` are relative to the directory containing this SKILL.md. Use the absolute path in every command; do not rely on the current directory or a shell variable. The notes store itself lives under `<project-root>/.notes/`, independent of the skill's location.
 
 ## Store commands and local history
 
@@ -38,7 +36,7 @@ never substitute your own validator for `store.py validate`.
 Initialize the nested local-only repository once before writing cards:
 
 ```sh
-python3 <skill-directory>/scripts/store.py init <project-root>
+python3 scripts/store.py init <project-root>
 ```
 
 The command refuses a configured remote, records the existing store as the initial local commit, installs the
@@ -55,12 +53,12 @@ with an error pointing back to this skill.
 If a store command fails with "note files were modified outside store.py" or the pre-commit hook rejects a
 commit, the note files were hand-edited. Do not fight the hook and do not recreate `.store-state` yourself:
 
-1. Run `python3 <skill-directory>/scripts/store.py validate <project-root>`.
+1. Run `python3 scripts/store.py validate <project-root>`.
 2. If the hand edit should be discarded, restore the committed state:
    `git -C <project-root>/.notes restore zettel.md zettel-index.md` — then redo the intended change through
    `add-card` / `add-link`.
 3. If the working tree is clean but the store state is stale (the hand edit was already committed), and
-   `validate` passes, run `python3 <skill-directory>/scripts/store.py re-ticket <project-root>` to record the
+   `validate` passes, run `python3 scripts/store.py re-ticket <project-root>` to record the
    validated state as a repair commit. If `validate` fails, repair only the affected cards or index entries
    as instructed by the validator, then re-run `re-ticket`.
 4. Never delete or rewrite `.notes/.store-state` by hand; the only writer is `store.py`.
@@ -104,7 +102,7 @@ Reading rules:
 Transition statuses only through `store.py`:
 
 ```sh
-python3 <skill-directory>/scripts/store.py set-status <project-root> \
+python3 scripts/store.py set-status <project-root> \
   --id "<card-id>" --status "verified|settled|obsolete" --rationale "<why>"
 ```
 
@@ -118,7 +116,7 @@ When a better idea replaces an existing one, supersede it — never delete or re
 2. Compose the successor's claim title and body as for Write a card.
 3. Run one command; it captures the successor (next available ID, content-validated like `add-card`), annotates the old card `[superseded → <successor-id>]`, validates, and commits both changes atomically:
    ```sh
-   python3 <skill-directory>/scripts/store.py supersede <project-root> \
+   python3 scripts/store.py supersede <project-root> \
      --id "<old-card-id>" --title "<claim-title>" --body-file "<body-file>" \
      --rationale "<why the replacement>"
    ```
@@ -130,7 +128,7 @@ When a better idea replaces an existing one, supersede it — never delete or re
 The index is in-context for every write. Do not grep for ideas; grep only for locations.
 
 1. Ensure the local note repository exists and has no remote:
-   `python3 <skill-directory>/scripts/store.py init <project-root>`.
+   `python3 scripts/store.py init <project-root>`.
 2. Load `.notes/zettel-index.md` fully.
 3. Scan titles. Shortlist the headings under which the new idea could live.
 4. Read the full text of each shortlisted card in `.notes/zettel.md`.
@@ -138,7 +136,7 @@ The index is in-context for every write. Do not grep for ideas; grep only for lo
 6. If none fits, create a new top-level ID.
 7. Create the card only through `store.py`; it inserts after the parent's final descendant (or at end of file for top-level), appends the `ID — Title` index entry, validates, and commits:
    ```sh
-   python3 <skill-directory>/scripts/store.py add-card <project-root> \
+   python3 scripts/store.py add-card <project-root> \
      --id "<chosen-id>" --title "<claim-title>" --body-file "<body-file>"
    ```
    `--body-file -` reads the body from stdin (e.g. piped text); inline `--body -` treats `-` as literal text.
@@ -161,7 +159,7 @@ Search in three passes, using the index first and reading candidate cards:
 For each link found, add a typed ref and its reciprocal backlink only through `store.py`:
 
 ```sh
-python3 <skill-directory>/scripts/store.py add-link <project-root> \
+python3 scripts/store.py add-link <project-root> \
   --from "<source-id>" --to "<target-id>" --kind "<relationship-kind>" \
   --why "<specific rationale>"
 ```
@@ -187,7 +185,7 @@ Run after any operation that changes `.notes/zettel.md` or
 `.notes/zettel-index.md`, and on demand:
 
 ```sh
-python3 <skill-directory>/scripts/store.py validate <project-root>
+python3 scripts/store.py validate <project-root>
 ```
 
 The checker verifies card and index syntax, numeric dotted IDs, unique IDs,

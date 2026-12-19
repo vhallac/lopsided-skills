@@ -51,6 +51,18 @@ pr_stub="$scratch/pr.txt"
 : >"$pr_stub"
 export GH_FAKE_OUT="$pr_stub"
 
+# claim: test_worktree-SC-3/foreign-cwd/1_release_from_foreign_cwd
+# claim text: issue #118 — release works from a foreign cwd; the script resolves its own paths, not the caller's folder
+# scenario: Scenario: foreign cwd — When release runs from a temp dir with an absolute repo path Then the release succeeds
+script_abs="$PWD/$script"
+foreign=$(mktemp -d)
+cd "$foreign"
+out=$("$script_abs" release "$repo" "$stream" 2>&1) && st=0 || st=$?
+cd -
+rm -rf "$foreign"
+if [ $st -eq 0 ] && [ ! -d "$wt" ]; then ok; else bad "foreign-cwd: expected success+removal from foreign cwd, got st=$st out=$out"; fi
+git -C "$repo" worktree add -q "$scratch/repo-wt/$stream" "$stream" 2>/dev/null || git -C "$repo" worktree add -q "$scratch/repo-wt/$stream" -b "$stream" 2>/dev/null
+
 # claim: test_worktree-SC-1/1/case1_clean_release_removed
 # claim text: release removes the stream worktree when no plan is open and no PR is open
 # scenario: Scenario: clean release — When release runs with no open plan and no open PR Then the worktree is removed

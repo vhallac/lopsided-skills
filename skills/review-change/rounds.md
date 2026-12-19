@@ -26,8 +26,8 @@ Before scoping, run `scripts/rounds.py fetch` on every channel the target has:
 | work item in beads | the work item (`fetch beads --id`) |
 
 ```bash
-python3 <skill-directory>/scripts/rounds.py fetch github --repo OWNER/REPO --pr 144
-python3 <skill-directory>/scripts/rounds.py fetch beads --id bd-12
+python3 scripts/rounds.py fetch github --repo OWNER/REPO --pr 144
+python3 scripts/rounds.py fetch beads --id bd-12
 ```
 
 Merge the results: the round number of this review is the highest `next_round` across channels. If no markers exist anywhere, this is round 1 and the rest of this file does not apply.

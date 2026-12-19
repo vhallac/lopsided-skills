@@ -123,6 +123,32 @@ def test_parse_beads_like_json():
     assert out["rounds"][0]["head"] == "8effa87"
 
 
+# claim: 118-SC-6/2/test_marker_from_foreign_cwd
+# claim text: issue #118 — review-change's rounds.py locates itself from its own location, never from the caller's current folder
+# scenario: Scenario: foreign cwd —
+#   Given a current folder unrelated to the script
+#   When the marker command runs from that folder
+#   Then it emits the round marker
+def test_marker_from_foreign_cwd():
+    """issue #118: the script must locate itself, not the current folder."""
+    import subprocess
+    import sys as _sys
+    import tempfile
+    from pathlib import Path
+    foreign = Path(tempfile.mkdtemp())
+    try:
+        r = subprocess.run(
+            [_sys.executable, SCRIPT, "marker", "round", "--round", "1",
+             "--target", "pr:1", "--base", "a", "--head", "b", "--verdict", "approve"],
+            cwd=foreign, text=True, capture_output=True, check=False,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "review-round: round=1" in r.stdout
+    finally:
+        import shutil
+        shutil.rmtree(foreign, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -599,5 +599,31 @@ class TestStdinAlias(unittest.TestCase):
         self.assertIn("-", cards)
 
 
+class TestForeignCwd(unittest.TestCase):
+    """issue #118: scripts must locate themselves, not the current folder."""
+
+    # claim: 118-SC-5/1/test_init_from_foreign_cwd
+    # claim text: issue #118 — store.py locates its own bundled files from its own location, never from the caller's current folder
+    # scenario: Scenario: foreign cwd —
+    #   Given a store root and a current folder unrelated to it
+    #   When init runs from that folder
+    #   Then it succeeds and creates the store state
+    def test_init_from_foreign_cwd(self) -> None:
+        helper = TestStoreCommands("test_add_card_places_child_after_parent_subtree_and_commits")
+        root = helper.make_store()
+        foreign = Path(tempfile.mkdtemp())
+        try:
+            r = subprocess.run(
+                [sys.executable, str(SCRIPT), "init", str(root)],
+                cwd=foreign, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((root / ".notes" / ".store-state").is_file())
+        finally:
+            import shutil
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(foreign, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

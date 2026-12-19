@@ -15,6 +15,8 @@ plan, no exceptions, plus a non-hidden guard file. `task_plan.md` is strictly
 owned by a script (`plan.py`); `findings.md` and `progress.md` are free-form
 notes.
 
+Paths like `scripts/plan.py` are relative to the directory containing this SKILL.md. Use the absolute path in every command; do not rely on the current directory or a shell variable.
+
 ## Working root
 
 Everything is root-relative (`plan.py init <root>`). The root is the plan's
@@ -170,7 +172,7 @@ exceptions — they stay free-form and hand-edited.
 Every mutating command verifies the plan against a tamper ticket
 (`.todo/.plan-state`) before writing, then refreshes the ticket. Hand edits to
 `task_plan.md` are therefore detected and refused. The script lives at
-`<skill-directory>/scripts/plan.py` — never guess a fixed absolute path.
+`scripts/plan.py` — relative to this SKILL.md; never guess a fixed absolute path.
 
 Commands:
 
@@ -193,7 +195,7 @@ Commands:
 If a command fails with "the plan file was modified outside plan.py", the plan
 was hand-edited. Do not recreate `.plan-state` yourself:
 
-1. Run `python3 <skill-directory>/scripts/plan.py validate <project-root>`.
+1. Run `python3 scripts/plan.py validate <project-root>`.
 2. If the hand edit should be discarded, undo it so the plan matches the last
    `plan.py` state (the event trail in `history` shows what the plan should
    read), then redo the intended change through `add-unit` / `complete` /
@@ -303,7 +305,7 @@ The plan will be created with `plan.py` (3 files: task_plan.md, findings.md, pro
 After consent, build the plan through the script — never by hand:
 
 ```sh
-python3 <skill-directory>/scripts/plan.py init <project-root> \
+python3 scripts/plan.py init <project-root> \
   --name "<task>" --goal-file <goal.md> --bounds-file <bounds.md>
 ```
 
@@ -316,7 +318,7 @@ read its text from stdin (e.g. piped text); the inline form treats `-` as
 literal text.
 
 ```sh
-python3 <skill-directory>/scripts/plan.py add-unit <project-root> \
+python3 scripts/plan.py add-unit <project-root> \
   --label "<label>" --input "<input>" --scope "<scope>" \
   --output "<output>" --verify "<verify>"
 ```
