@@ -52,6 +52,14 @@ DOTDOT_SCRIPT_REF = re.compile(r"(?<![\w/])(?:\.\./)+scripts/")
 # skill root), so it is flagged as a violation wherever it appears — even
 # when followed by a real path, and even when prefixed with ./ or ../.
 NAMED_PREFIX = re.compile(r"(?<![\w/])[^\s]+/(?:\.{1,2}/)*scripts/")
+# A runner-prefixed invocation: python3/python/bash/sh followed by
+# scripts/<file>. Recognized anywhere in a line — including inside prose and
+# inline code spans — because a prose sentence can legitimately instruct the
+# agent to run it (PR 119 round 7, R7.F1). Leading ./ spellings are
+# normalized away before matching.
+RUNNER_INVOCATION = re.compile(
+    r"(?<![\w./-])(?:python3|python|bash|sh)\s+scripts/[\w./-]+"
+)
 
 
 def skill_md_files():
@@ -78,23 +86,26 @@ def script_ref_targets(md_path: Path):
 
 
 def invokes_bundled_script(line: str) -> bool:
-    """True when a command-position token invokes a bundled script.
+    """True when the line genuinely invokes a bundled script.
 
     Recognized forms (after normalizing any leading ./ prefix):
-      - scripts/<file> as the command itself (executable/bare form), or
-      - python3 / python / bash / sh followed by scripts/<file>.
-    Command position: line start, or after a command separator ( ; & | ),
-    a subshell/brace, or then/do. Prose mentions are not invocations.
+      - a runner (python3 / python / bash / sh) followed by scripts/<file>,
+        recognized anywhere in the line, including inside prose and inline
+        code spans — a prose sentence may instruct the agent to run it;
+      - a bare scripts/<file> token in command position: line start, or
+        immediately after a command separator ( ; & && || ), a subshell/brace
+        group, or then/do.
+
+    Command separators deliberately exclude a single `|`: markdown table
+    rows and backticked prose mentions (`scripts/x`) are NOT invocations
+    (PR 119 round 7, R7.F1).
     """
     normalized = DOT_SLASH_PREFIX.sub("", line)
-    for segment in re.split(r"[;&|()]|\bthen\b|\bdo\b", normalized):
+    if RUNNER_INVOCATION.search(normalized):
+        return True
+    for segment in re.split(r";|&{1,2}|\|\||[()]|\bthen\b|\bdo\b", normalized):
         tokens = segment.split()
-        if not tokens:
-            continue
-        if SCRIPT_REF.search(tokens[0]):
-            return True
-        if (len(tokens) >= 2 and tokens[0] in {"python3", "python", "bash", "sh"}
-                and SCRIPT_REF.search(tokens[1])):
+        if tokens and tokens[0].startswith("scripts/"):
             return True
     return False
 
@@ -202,11 +213,12 @@ class TestSkillScriptPaths(unittest.TestCase):
         )
 
     # claim: 118-SC-2/1/test_skills_with_scripts_state_resolution_rule
-    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); recognized invocation forms are a bare scripts/<file> command, a ./-prefixed scripts/<file> command, and python3/python/bash/sh followed by scripts/<file>, each in command position after leading ./ normalization; the lint enforces both presence and ordering
+    # claim text: every skill shipping a scripts/ folder carries the resolution instruction in its SKILL.md, and the instruction appears before the file's first command that invokes a bundled script (decision 017); recognized invocation forms are (i) python3/python/bash/sh followed by scripts/<file>, recognized anywhere in the line including inside prose and inline code, and (ii) a bare scripts/<file> token in command position — line start or after ; & && || then/do; markdown table cells and backticked prose mentions are not invocations; leading ./ normalization applies; the lint enforces both presence and ordering
     # scenario: Scenario: resolution instruction present and early —
     #   Given a skill ships a scripts/ folder
     #   When its SKILL.md is read
-    #   Then it states that script paths are relative to the directory containing this SKILL.md, and the instruction line precedes the first command-position scripts/<file> invocation
+    #   Then it states that script paths are relative to the directory containing this SKILL.md, and the instruction line precedes the first scripts/<file> invocation (runner-form anywhere in the line, or a bare command-position reference)
+
     def test_skills_with_scripts_state_resolution_rule(self):
         """Every skill shipping a scripts/ folder must carry the resolution instruction, before its first script invocation."""
         missing = []
@@ -244,6 +256,36 @@ class TestSkillScriptPaths(unittest.TestCase):
             late, [],
             "skills whose resolution instruction follows the first script invocation (decision 017 requires it before):",
         )
+
+    # claim: 118-SC-2/2/test_detector_recognizes_invocation_forms
+    # claim text: invokes_bundled_script classifies exactly the genuine bundled-script invocation forms: a runner (python3/python/bash/sh) + scripts/<file> anywhere in the line including inside prose and inline code, ./-prefixed spellings, and a bare scripts/<file> at command position (line start or after ; & && || then/do); markdown table cells, backticked bare mentions, and plain prose mentions are not invocations
+    # scenario: Scenario: detector classification —
+    #   Given representative lines covering each form
+    #   When classified by invokes_bundled_script
+    #   Then runner-form and command-position lines invoke; table rows, backticked mentions, and prose do not
+    def test_detector_recognizes_invocation_forms(self):
+        positives = [
+            # the prose/backtick runner form R7.F1 reported missed
+            ("Run it as `python3 scripts/contracts-cli.py <command>`"),
+            ("Run it as `python3 ./scripts/contracts-cli.py <command>`"),
+            ("python3 ./scripts/contracts-cli.py init"),
+            ("scripts/contracts-cli.py init"),
+            ("if ready; then scripts/plan.py status"),
+            ("echo done && scripts/rounds.py marker round"),
+        ]
+        for line in positives:
+            self.assertTrue(invokes_bundled_script(line), f"expected invocation: {line}")
+        negatives = [
+            # markdown table cell: a single | is not a command separator
+            ("| `scripts/rounds.py` | rendering and fetching the round markers |"),
+            ("| `scripts/worktree.sh` | creating and removing the review worktree |"),
+            # backticked bare mention inside prose
+            ("The script lives at `scripts/plan.py` \u2014 relative to this SKILL.md."),
+            # plain prose mention
+            ("See scripts/rounds.py documentation below for details."),
+        ]
+        for line in negatives:
+            self.assertFalse(invokes_bundled_script(line), f"expected non-invocation: {line}")
 
     # claim: 118-SC-3/1/test_rounds_copies_are_identical
     # claim text: the duplicated rounds.py shipped by publish-review and review-change stays byte-identical, so the copies cannot drift silently
