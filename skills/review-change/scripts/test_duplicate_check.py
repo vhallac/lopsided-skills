@@ -1,6 +1,7 @@
 """Tests for duplicate_check.py — detection core (issue #125).
 
-Run: python3 -m pytest -q test_duplicate_check.py
+Run (pytest is not installed ambiently; uv fetches it):
+    uv run --with pytest -q test_duplicate_check.py
 """
 
 import os
