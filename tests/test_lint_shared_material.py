@@ -129,15 +129,15 @@ class TestScenarioScenarios(LintFixture):
             self.assertIn("| {}".format(line), report)
         self.assertNotIn(CLEAN_MESSAGE, report)
 
-    # claim: issue-124-candidate-lint-SC-2/2/test_five_line_shared_block_stays_clean
+    # claim: issue-124-candidate-lint-SC-8/2/test_five_line_shared_block_stays_clean
     # claim text: a pair sharing exactly 5 consecutive normalized lines is below the pinned candidate threshold and yields no warning; the clean message prints and the exit status is 0
     # scenario: Scenario: N-1 boundary — a 5-line shared block stays clean
     #   Given two cross-skill files sharing exactly 5 consecutive normalized lines
     #   When the lint runs
     #   Then no candidate pair is reported and the clean message prints
     def test_five_line_shared_block_stays_clean(self):
-        """SC-2 N-1 boundary falsifier: 5 shared lines stay below the pinned
-        threshold of 6 — clean message, exit 0."""
+        """SC-8 (N-1 boundary of SC-2's threshold): 5 shared lines stay below
+        the pinned threshold of 6 — clean message, exit 0."""
         repo = self.make_repo(skills={
             "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK[:5], "alpha filler text"),
             "skills/beta/NOTES.md": doc_with(SHARED_BLOCK[:5], "beta filler text"),
@@ -149,15 +149,15 @@ class TestScenarioScenarios(LintFixture):
         self.assertNotIn("skills/alpha/SKILL.md", report)
         self.assertNotIn("skills/beta/NOTES.md", report)
 
-    # claim: issue-124-candidate-lint-SC-2/2/test_seven_line_shared_block_warns
+    # claim: issue-124-candidate-lint-SC-9/2/test_seven_line_shared_block_warns
     # claim text: a pair sharing exactly 7 consecutive normalized lines exceeds the pinned threshold of 6 and is reported as one warning naming both files with line ranges and a preview of the 7-line shared block
     # scenario: Scenario: N+1 boundary — a 7-line shared block warns
     #   Given two cross-skill files sharing exactly 7 consecutive normalized lines
     #   When the lint runs
     #   Then one candidate pair is reported with both paths, line ranges, and a preview of the 7-line block
     def test_seven_line_shared_block_warns(self):
-        """SC-2 N+1 boundary falsifier: 7 shared lines cross the pinned
-        threshold — one warning with both files, line ranges, and preview."""
+        """SC-9 (N+1 boundary of SC-2's threshold): 7 shared lines cross the
+        pinned threshold — one warning with both files, line ranges, preview."""
         block = SHARED_BLOCK + [
             "shared block line seven of the candidate pair",
         ]
@@ -330,7 +330,8 @@ class TestScopeRules(LintFixture):
     """Maintainer decisions (issue #124, 2026-12-19): 1. cross-skill pairs
     only; 2. test files excluded from detection; 3. script-to-script pairs
     out of scope. Each test carries its scope-rule claim block (BR-1..BR-3,
-    recorded as business rules BVR-1..BVR-3 in the issue #124 use case)."""
+    recorded as business rules BVR-1..BVR-3 in the issue #124 use case; BR-4
+    extends rule 3's structural definition per the R1.F5 operator amendment)."""
 
     # claim: issue-124-candidate-lint-BR-1/BVR-1/test_same_skill_pair_never_warns
     # claim text: same-skill pairs are never candidates — a shared block inside one skill is out of detection scope (maintainer scope rule 1)
@@ -377,7 +378,7 @@ class TestScopeRules(LintFixture):
         self.assertEqual(status, 0)
         self.assertIn(CLEAN_MESSAGE, report)
 
-    # claim: issue-124-candidate-lint-BR-3/BVR-3/test_extensionless_scripts_under_scripts_dir_excluded
+    # claim: issue-124-candidate-lint-BR-4/BVR-4/test_extensionless_scripts_under_scripts_dir_excluded
     # claim text: scriptness is structural — a file with no script suffix but a scripts/ directory component is still a script, so such pairs never become candidates (maintainer scope rule 3; structural definition per R1.F5 operator amendment)
     # scenario: Scenario: scriptness is structural for files under scripts/
     #   Given two files in different skills sharing a block of 6 consecutive normalized lines
@@ -396,28 +397,22 @@ class TestScopeRules(LintFixture):
 
 class TestRegistryHandling(LintFixture):
     """Registry validation and per-kind pair resolution (issue #124,
-    tests/shared-material.json contract). Sibling of the EXT-3 claim over the
+    tests/shared-material.json contract). Sibling of the EXT-4 claim over the
     validation branches invalid JSON does not reach, plus the SC-7 kind
     resolution. The resolution test is direct because end-to-end script-entry
     suppression is unreachable under scope rule 3 on any tree."""
 
-    # claim: issue-124-candidate-lint-EXT-3/E3.a/test_malformed_registry_variants_fail
+    # claim: issue-124-candidate-lint-EXT-4/E4.a/test_malformed_registry_variants_fail
     # claim text: any malformed registry content beyond invalid JSON — a top level that is not a list, an entry that is not an object, a missing or empty id, an unknown kind, empty carriers, or a script entry without a path — is an internal error: reported and nonzero exit
-    # scenario: Scenario Outline: malformed registry entries are internal errors
-    #   Given a shared-material registry whose content is <malformation>
+    # scenario: Scenario: malformed registry entries are internal errors
+    #   Given a shared-material registry beyond invalid JSON whose content
+    #   violates at least one structural constraint — a top level that is not
+    #   a list, an entry that is not an object, a missing or empty id, an
+    #   unknown kind, empty carriers, or a script entry without a path
     #   When the lint runs
     #   Then the internal error is reported and the exit status is nonzero
-    #
-    #   Examples:
-    #     | malformation |
-    #     | a top level that is not a list |
-    #     | an entry that is not an object |
-    #     | an entry with a missing or empty id |
-    #     | an entry with an unknown kind |
-    #     | an entry with empty carriers |
-    #     | a script entry without a path |
     def test_malformed_registry_variants_fail(self):
-        """EXT-3 sibling: every load_registry validation branch beyond invalid
+        """EXT-4 sibling: every load_registry validation branch beyond invalid
         JSON is an internal error — reported on stderr, nonzero exit."""
         registry_path = "tests/shared-material.json"
         variants = [
