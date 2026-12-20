@@ -403,12 +403,13 @@ class TestRegistryHandling(LintFixture):
     suppression is unreachable under scope rule 3 on any tree."""
 
     # claim: issue-124-candidate-lint-EXT-4/E4.a/test_malformed_registry_variants_fail
-    # claim text: any malformed registry content beyond invalid JSON — a top level that is not a list, an entry that is not an object, a missing or empty id, an unknown kind, empty carriers, or a script entry without a path — is an internal error: reported and nonzero exit
+    # claim text: any malformed registry content beyond invalid JSON — a top level that is not a list, an entry that is not an object, a missing or empty id, an unknown kind, empty carriers, a script entry without a path, or a present path that is empty or not a string — is an internal error: reported and nonzero exit
     # scenario: Scenario: malformed registry entries are internal errors
     #   Given a shared-material registry beyond invalid JSON whose content
     #   violates at least one structural constraint — a top level that is not
     #   a list, an entry that is not an object, a missing or empty id, an
-    #   unknown kind, empty carriers, or a script entry without a path
+    #   unknown kind, empty carriers, a script entry without a path, or a
+    #   present path that is empty or not a string
     #   When the lint runs
     #   Then the internal error is reported and the exit status is nonzero
     def test_malformed_registry_variants_fail(self):
@@ -430,6 +431,12 @@ class TestRegistryHandling(LintFixture):
             [{"id": "x", "kind": "reference", "carriers": []}],
             # script entry without a path
             [{"id": "x", "kind": "script", "carriers": ["alpha"]}],
+            # entry with an empty path
+            [{"id": "x", "kind": "reference", "carriers": ["alpha"],
+              "path": ""}],
+            # entry with a non-string path
+            [{"id": "x", "kind": "reference", "carriers": ["alpha"],
+              "path": 42}],
         ]
         for variant in variants:
             with self.subTest(variant=variant):
