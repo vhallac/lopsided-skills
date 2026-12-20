@@ -90,6 +90,12 @@ class LintFixture(unittest.TestCase):
 class TestScenarioScenarios(LintFixture):
 
     # claim: issue-124-candidate-lint-SC-1/1/test_acceptance_runs_lint_on_real_tree
+    # claim text: running the repo's acceptance verification executes the shared-material candidate lint as part of the run; the run prints the lint's full report on the real tree and the run still passes
+    # scenario: Scenario: Acceptance verification runs the candidate lint
+    #   Given the standalone test scripts under tests/
+    #   When the maintainer runs the repo's acceptance verification
+    #   Then the shared-material candidate lint executes on the real tree
+    #   And its full report is printed and the run still passes
     def test_acceptance_runs_lint_on_real_tree(self):
         """SC-1: the acceptance verification runs the lint on the real tree,
         prints its full report, and the run still passes."""
@@ -101,6 +107,12 @@ class TestScenarioScenarios(LintFixture):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     # claim: issue-124-candidate-lint-SC-2/2/test_near_identical_pair_warns
+    # claim text: a candidate is a file pair under skills/ sharing a block of at least 6 consecutive normalized lines and named by no registry entry; it is reported as a warning naming both files with line ranges and the shared block preview
+    # scenario: Scenario: Near-identical unregistered pair is a candidate
+    #   Given two text files under skills/ sharing a block of 6 consecutive normalized lines
+    #   And no tests/shared-material.json entry names the pair
+    #   When the lint runs
+    #   Then a warning names both files with line ranges and the shared block preview
     def test_near_identical_pair_warns(self):
         """SC-2: two unregistered cross-skill files sharing 6 normalized lines
         produce a warning naming both files with line ranges and a preview."""
@@ -119,6 +131,11 @@ class TestScenarioScenarios(LintFixture):
         self.assertNotIn(CLEAN_MESSAGE, report)
 
     # claim: issue-124-candidate-lint-SC-3/2/test_registered_pair_suppressed
+    # claim text: a candidate pair is suppressed when both files are carriers of the same tests/shared-material.json entry at the entry path
+    # scenario: Scenario: Registered pair is suppressed
+    #   Given two carrier files of one tests/shared-material.json entry at the entry path
+    #   When the lint runs
+    #   Then no warning names the pair
     def test_registered_pair_suppressed(self):
         """SC-3: a pair named by one registry entry at the entry path is
         suppressed — the drift test owns it."""
@@ -138,6 +155,11 @@ class TestScenarioScenarios(LintFixture):
         self.assertIn(CLEAN_MESSAGE, report)
 
     # claim: issue-124-candidate-lint-SC-4/2/test_excluded_pair_not_warned
+    # claim text: a candidate pair on the lint's exclusion list is suppressed — no warning names it
+    # scenario: Scenario: Excluded pair is not warned
+    #   Given a file pair on the lint's exclusion list
+    #   When the lint runs
+    #   Then no warning names the pair
     def test_excluded_pair_not_warned(self):
         """SC-4: a pair on the exclusion list is not warned. The mechanism is
         exercised on a fixture pair (the real worktree.sh seed is suppressed by
@@ -167,6 +189,12 @@ class TestScenarioScenarios(LintFixture):
         self.assertTrue(lint.EXCLUDED_PAIRS[seed].strip())
 
     # claim: issue-124-candidate-lint-SC-5/3/test_report_content_and_summary
+    # claim text: every warning lists both file paths, line ranges, the first lines of the shared block, and the disposition reminder to register, deduplicate, or leave; a closing summary line is printed
+    # scenario: Scenario: Report carries ranges, preview, and disposition reminder
+    #   Given at least one candidate pair
+    #   When the lint completes
+    #   Then each warning lists both paths, line ranges, the first lines of the shared block, and the reminder to register, deduplicate, or leave
+    #   And a closing summary line is printed
     def test_report_content_and_summary(self):
         """SC-5: every warning lists both paths, line ranges, the shared-block
         preview, and the disposition reminder; a closing summary is printed."""
@@ -182,6 +210,11 @@ class TestScenarioScenarios(LintFixture):
         self.assertIn("Summary: 1 candidate pair(s);", report)
 
     # claim: issue-124-candidate-lint-SC-6/4/test_findings_never_fail_the_run
+    # claim text: the lint exits 0 regardless of findings — a warning can never fail a verification run
+    # scenario: Scenario: Findings never fail the run
+    #   Given at least one candidate pair
+    #   When the lint completes
+    #   Then the exit status is 0
     def test_findings_never_fail_the_run(self):
         """SC-6: candidates present, the exit status is still 0 — a warning
         can never fail a verification run."""
@@ -196,6 +229,11 @@ class TestScenarioScenarios(LintFixture):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     # claim: issue-124-candidate-lint-EXT-1/E2.a/test_clean_tree_message
+    # claim text: when no candidate pairs remain after suppression, the lint reports "no unregistered shared-material candidates" and the run continues
+    # scenario: Scenario: Clean tree reports no candidates
+    #   Given no candidate pairs remain after suppression
+    #   When the lint completes
+    #   Then it prints "no unregistered shared-material candidates"
     def test_clean_tree_message(self):
         """EXT-1: with no candidate pairs remaining, the clean message prints."""
         repo = self.make_repo(skills={
@@ -209,6 +247,11 @@ class TestScenarioScenarios(LintFixture):
         self.assertIn(CLEAN_MESSAGE, report)
 
     # claim: issue-124-candidate-lint-EXT-2/E2.b/test_non_decodable_skipped
+    # claim text: a scanned file that is not decodable text is skipped and the skip is noted in the summary
+    # scenario: Scenario: Non-decodable file is skipped
+    #   Given a file under skills/ that is not decodable text
+    #   When the lint runs
+    #   Then the file is skipped and the skip is noted in the summary
     def test_non_decodable_skipped(self):
         """EXT-2: a file under skills/ that is not decodable text is skipped
         and the skip is noted in the summary."""
@@ -222,6 +265,11 @@ class TestScenarioScenarios(LintFixture):
         self.assertIn("skills/beta/binary.md", report)
 
     # claim: issue-124-candidate-lint-EXT-3/E3.a/test_malformed_registry_fails
+    # claim text: a malformed shared-material registry is an internal error — the error is reported and the exit status is nonzero
+    # scenario: Scenario: Internal error fails the lint
+    #   Given a malformed shared-material registry or an unreadable file
+    #   When the lint runs
+    #   Then the internal error is reported and the exit status is nonzero
     def test_malformed_registry_fails(self):
         """EXT-3: a malformed registry is an internal error — reported and
         nonzero exit status."""
@@ -235,11 +283,17 @@ class TestScenarioScenarios(LintFixture):
 
 
 class TestScopeRules(LintFixture):
-    """Maintainer decisions (findings.md, 2026-12-19): 1. cross-skill pairs
+    """Maintainer decisions (issue #124, 2026-12-19): 1. cross-skill pairs
     only; 2. test files excluded from detection; 3. script-to-script pairs
-    out of scope. No new claim ids — the decision record is the anchor."""
+    out of scope. Each test carries its scope-rule claim block (BR-1..BR-3,
+    recorded as business rules BVR-1..BVR-3 in the issue #124 use case)."""
 
-    # anchored: findings.md decision | unit-002 (maintainer scope rule 1)
+    # claim: issue-124-candidate-lint-BR-1/BVR-1/test_same_skill_pair_never_warns
+    # claim text: same-skill pairs are never candidates — a shared block inside one skill is out of detection scope (maintainer scope rule 1)
+    # scenario: Scenario: same-skill pairs are never candidates
+    #   Given two files in one skill sharing a block of 6 consecutive normalized lines
+    #   When the lint runs
+    #   Then no candidate pair is reported and the clean message prints
     def test_same_skill_pair_never_warns(self):
         repo = self.make_repo(skills={
             "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
@@ -249,7 +303,12 @@ class TestScopeRules(LintFixture):
         self.assertEqual(status, 0)
         self.assertIn(CLEAN_MESSAGE, report)
 
-    # anchored: findings.md decision | unit-002 (maintainer scope rule 2)
+    # claim: issue-124-candidate-lint-BR-2/BVR-2/test_test_files_excluded
+    # claim text: test files never participate in detection — pairs of test files are out of detection scope (maintainer scope rule 2)
+    # scenario: Scenario: test files never participate in detection
+    #   Given two test files in different skills sharing a block of 6 consecutive normalized lines
+    #   When the lint runs
+    #   Then no candidate pair is reported and the clean message prints
     def test_test_files_excluded(self):
         repo = self.make_repo(skills={
             "skills/alpha/test_helper.py": doc_with(SHARED_BLOCK, "alpha filler"),
@@ -259,7 +318,12 @@ class TestScopeRules(LintFixture):
         self.assertEqual(status, 0)
         self.assertIn(CLEAN_MESSAGE, report)
 
-    # anchored: findings.md decision | unit-002 (maintainer scope rule 3)
+    # claim: issue-124-candidate-lint-BR-3/BVR-3/test_script_script_pairs_excluded
+    # claim text: script-to-script pairs are never candidates — a script file is any file under a scripts/ directory or carrying a script suffix (maintainer scope rule 3; structural definition per R1.F5 operator amendment)
+    # scenario: Scenario: script-to-script pairs are out of scope
+    #   Given two script files in different skills sharing a block of 6 consecutive normalized lines
+    #   When the lint runs
+    #   Then no candidate pair is reported and the clean message prints
     def test_script_script_pairs_excluded(self):
         repo = self.make_repo(skills={
             "skills/alpha/scripts/tool.sh": doc_with(SHARED_BLOCK, "alpha script"),
