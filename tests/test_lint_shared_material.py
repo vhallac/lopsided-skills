@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Behavioral tests for the advisory shared-material candidate lint.
 
-Refs: issue #124, tests/lint_shared_material.py (the lint under test),
-.todo/specs/issue-124-candidate-lint.feature (claim blocks emitted from the
-scratchpad scenarios), .todo/findings.md (maintainer scope decisions 1-3).
+Refs: issue #124 (2026-12-19 maintainer scope decisions — the permanent
+record), tests/lint_shared_material.py (the lint under test).
 
 The lint surfaces unregistered shared-material candidates: file pairs under
 skills/ sharing a block of >= MIN_COMMON_BLOCK (6, pinned tuning constant)

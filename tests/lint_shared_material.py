@@ -10,7 +10,7 @@ inline exclusion list below. Remaining pairs are candidates and are reported
 with both paths, line ranges, a block preview and the disposition reminder
 (register / deduplicate / leave).
 
-Scope rules (maintainer decisions, 2026-12-19, issue #124 unit-002):
+Scope rules (maintainer decisions, 2026-12-19, issue #124):
 1. Only cross-skill pairs are candidates — the registry concept is
 cross-skill by construction (carriers are skill directories), so
 same-skill duplication has no registerable disposition.
@@ -124,8 +124,9 @@ def load_registry(repo):
 
 def registered_pairs(entries):
     """Frozenset pairs of carrier files that one registry entry names at its
-    path. Entries without a resolvable file path (pathless fragments) cannot
-    participate. Mirrors the drift test's path resolution."""
+    path. Entries without a resolvable file path (pathless references) do not
+    form pairs; fragments resolve to the SKILL.md default. Mirrors the drift
+    test's path resolution."""
     pairs = set()
     for entry in entries:
         default = "SKILL.md" if entry["kind"] == "fragment" else None
