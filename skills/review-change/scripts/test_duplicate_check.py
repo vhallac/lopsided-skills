@@ -485,3 +485,29 @@ def test_error_usage_error_exits_nonzero(tmp_path):
     proc = run_cli([], tmp_path)
     assert proc.returncode != 0
     assert proc.stderr.strip()
+
+
+# Regression pins for review R1.F2: a non-UTF-8 path renders as backslash-replaced
+# text and the completed scan still exits 0 (no claim block — pins a review fix).
+def test_non_utf8_path_in_file_set_mode_renders_and_exits_zero(tmp_path):
+    weird = tmp_path / os.fsdecode(b"caf\xe9_dup.txt")
+    weird.write_text(render(BLOCK), encoding="utf-8")
+    b = write_file(tmp_path, "b.txt", BLOCK)
+    proc = run_cli(["--files", str(weird), b], tmp_path)
+    assert proc.returncode == 0
+    assert "\\udce9" in proc.stdout
+    assert "1 duplicated block found" in proc.stdout
+
+
+def test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero(tmp_path):
+    repo = make_repo(tmp_path, {
+        "lib.py": ["# lib header"] + BLOCK,
+        os.fsdecode(b"pic_\xe9.dat"): b"\xff\xfe\x00 not utf-8 \xfa",
+    })
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    proc = run_cli(["--diff", base, "HEAD"], repo)
+    assert proc.returncode == 0
+    assert "\\udce9" in proc.stdout
+    assert "1 duplicated block found" in proc.stdout

@@ -229,18 +229,33 @@ def scan_files(paths: Iterable[str]) -> ScanReport:
     )
 
 
+def _safe_render(text: str) -> str:
+    """Make text printable on strict-UTF-8 stdout by replacing surrogates.
+
+    Non-UTF-8 paths arrive as surrogateescape surrogates; printing one
+    directly raises UnicodeEncodeError and loses the whole report (R1.F2).
+    """
+    if not _has_surrogates(text):
+        return text
+    return "".join(
+        ch if not (0xD800 <= ord(ch) <= 0xDFFF) else f"\\u{ord(ch):04x}"
+        for ch in text
+    )
+
+
 def render_report(report: ScanReport) -> str:
     """Render the shared report shape: one block per candidate, summary last.
 
     Each candidate block lists every location as path plus line range, then a
     preview of the shared block's first PREVIEW_LINES lines. The closing
     summary names the candidate count (or the message "no duplicated blocks
-    found" when clean) and notes every skipped file.
+    found" when clean) and notes every skipped file. Paths are sanitized so a
+    non-UTF-8 name renders as backslash-replaced text instead of crashing.
     """
     parts: list[str] = []
     for candidate in report.candidates:
         for loc in candidate.locations:
-            parts.append(f"{loc.path}:{loc.start_line}-{loc.end_line}{loc.label}")
+            parts.append(f"{_safe_render(loc.path)}:{loc.start_line}-{loc.end_line}{loc.label}")
         parts.extend(f"  {line}" for line in candidate.lines[:PREVIEW_LINES])
         parts.append("")
     parts.append(_summary_line(report))
@@ -254,7 +269,7 @@ def _summary_line(report: ScanReport) -> str:
     else:
         head = f"{count} duplicated block{'' if count == 1 else 's'} found"
     if report.skipped:
-        notes = ", ".join(f"{s.path} ({s.reason})" for s in report.skipped)
+        notes = ", ".join(f"{_safe_render(s.path)} ({s.reason})" for s in report.skipped)
         return f"{head}; skipped: {notes}"
     return head
 
