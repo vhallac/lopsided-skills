@@ -230,9 +230,9 @@ def test_skip_missing_or_undecodable_file_is_noted(tmp_path):
 def test_clean_file_set_reports_no_duplicated_blocks_found(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK[:6])
     b = write_file(tmp_path, "b.txt", BLOCK[2:8])
-    report = dc.scan_files([a, b])
-    assert report.candidates == ()
-    assert dc.render_report(report) == "no duplicated blocks found"
+    proc = run_cli(["--files", a, b], tmp_path)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "no duplicated blocks found"
 
 
 # Regression pins for review R1.F8: identical file-set inputs deduplicate on
@@ -527,6 +527,28 @@ def test_repeated_identical_run_within_one_file_stays_clean(tmp_path):
     run = ["same repeated line"] * 500
     a = write_file(tmp_path, "a.txt", run)
     assert dc.find_candidates([("a.txt", render(run))]) == []
+
+
+# claim: issue-125-SC-5/4/test_clean_diff_scan_exits_zero
+# claim text: a completed diff scan with no candidates on either side exits 0 --
+#   the clean side of "findings never change the exit code of a completed scan"
+# scenario: Scenario: Completed clean scan exits 0
+#   Given a diff whose added lines repeat no 6-normalized-line block
+#   And the base tree holds no copy of them
+#   When the maintainer runs the checker with --diff base head
+#   Then the report says "no duplicated blocks found"
+#   And the run exits 0
+def test_clean_diff_scan_exits_zero(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": BLOCK})
+    base = run_git(repo, "rev-parse", "HEAD")
+    unique = ["xray unique one", "yankee unique two", "zulu unique three",
+              "alpha unique four", "bravo unique five", "charlie unique six",
+              "delta unique seven", "echo unique eight"]
+    (repo / "new.py").write_text(render(unique), encoding="utf-8")
+    commit_all(repo, "head")
+    proc = run_cli(["--diff", base, "HEAD"], repo)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "no duplicated blocks found"
 
 
 def test_error_bad_revision_is_reported_and_exits_nonzero(tmp_path):
