@@ -231,3 +231,199 @@ def test_clean_file_set_reports_no_duplicated_blocks_found(tmp_path):
     report = dc.scan_files([a, b])
     assert report.candidates == ()
     assert dc.render_report(report) == "no duplicated blocks found"
+
+
+def run_git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def commit_all(repo, message):
+    run_git(repo, "add", "-A")
+    subprocess.run(
+        ["git", "-C", str(repo),
+         "-c", "user.name=test", "-c", "user.email=test@example.com",
+         "commit", "-q", "-m", message],
+        check=True, capture_output=True,
+    )
+
+
+def make_repo(tmp_path, base_files):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run_git(repo, "init", "-q")
+    for rel, lines in base_files.items():
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(lines, bytes):
+            target.write_bytes(lines)
+        else:
+            target.write_text(render(lines), encoding="utf-8")
+    commit_all(repo, "base")
+    return repo
+
+
+def tagged(candidate):
+    return [
+        (loc.path, loc.start_line, loc.end_line, loc.label)
+        for loc in candidate.locations
+    ]
+
+
+# claim: issue-125-SC-1/2/test_diff_names_head_side_and_base_side_for_a_copied_block
+# claim text: a block copied from the base tree into the head of a change is one
+#   candidate naming the head-side path and line range and the base-side path
+#   and line range (labelled " (base)"), with a preview of the shared block and
+#   a run that completes
+# scenario: Scenario: Candidate reported for a block copied from the base tree
+#   Given a base tree containing a 6-normalized-line block in one file
+#   And a head whose diff adds a copy of that block in another file
+#   When the maintainer runs the checker with --diff base head
+#   Then a candidate is reported naming the head-side path and line range
+#   And the base-side location path and line range
+#   And a preview of the shared block
+#   And the run exits 0
+def test_diff_names_head_side_and_base_side_for_a_copied_block(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "head_new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("base_lib.py", 2, 9, " (base)"),
+        ("head_new.py", 1, 8, ""),
+    ]
+    rendered = dc.render_report(report)
+    assert "head_new.py:1-8" in rendered
+    assert "base_lib.py:2-9 (base)" in rendered
+    assert "  alpha line one" in rendered
+    assert rendered.endswith("1 duplicated block found")
+
+
+# claim: issue-125-SC-1/2/test_diff_below_threshold_copy_is_no_candidate
+# claim text: a head-side copy shrunk below 6 normalized lines is below the
+#   candidate threshold even though the base tree still holds the block: no
+#   candidate is reported
+# scenario: Scenario: Candidate reported for a block copied from the base tree
+#   Given a base tree containing a 6-normalized-line block in one file
+#   And a head whose diff adds a copy of that block in another file
+#   When the maintainer runs the checker with --diff base head
+#   Then a candidate is reported naming the head-side path and line range
+#   And the base-side location path and line range
+#   And a preview of the shared block
+#   And the run exits 0
+def test_diff_below_threshold_copy_is_no_candidate(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    shrunk = BLOCK[:5] + ["xray filler one", "yankee filler two", "zulu filler three"]
+    (repo / "head_new.py").write_text(render(shrunk), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert report.candidates == ()
+
+
+# claim: issue-125-SC-1/2/test_diff_matches_at_several_base_sites_group_into_one_candidate
+# claim text: when the added block exists at several base-side sites the report
+#   is one candidate for the block listing the head-side range and every
+#   base-side match location (grouped reporting), not one block per pair
+# scenario: Scenario: Candidate reported for a block copied from the base tree
+#   Given a base tree containing a 6-normalized-line block in one file
+#   And a head whose diff adds a copy of that block in another file
+#   When the maintainer runs the checker with --diff base head
+#   Then a candidate is reported naming the head-side path and line range
+#   And the base-side location path and line range
+#   And a preview of the shared block
+#   And the run exits 0
+def test_diff_matches_at_several_base_sites_group_into_one_candidate(tmp_path):
+    repo = make_repo(tmp_path, {
+        "lib_a.py": ["# a header"] + BLOCK,
+        "lib_b.py": ["# b header"] + BLOCK,
+    })
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("lib_a.py", 2, 9, " (base)"),
+        ("lib_b.py", 2, 9, " (base)"),
+        ("new.py", 1, 8, ""),
+    ]
+
+
+# claim: issue-125-SC-1/2/test_diff_head_defaults_to_the_working_tree
+# claim text: with no explicit head, --diff base compares the base tree against
+#   the working tree (assumption A-3) and reports the same candidate naming
+#   both sides
+# scenario: Scenario: Candidate reported for a block copied from the base tree
+#   Given a base tree containing a 6-normalized-line block in one file
+#   And a head whose diff adds a copy of that block in another file
+#   When the maintainer runs the checker with --diff base head
+#   Then a candidate is reported naming the head-side path and line range
+#   And the base-side location path and line range
+#   And a preview of the shared block
+#   And the run exits 0
+def test_diff_head_defaults_to_the_working_tree(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "copied.py").write_text(render(BLOCK), encoding="utf-8")
+    run_git(repo, "add", "-A")  # the uncommitted change under review
+    report = dc.scan_diff(base, repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert tagged(candidate) == [
+        ("base_lib.py", 2, 9, " (base)"),
+        ("copied.py", 1, 8, ""),
+    ]
+
+
+# claim: issue-125-SC-2/2/test_diff_copy_paste_within_one_diff_reports_both_added_locations
+# claim text: two hunks of one diff adding the same 6-normalized-line block are
+#   one candidate naming both added locations with their head-side line ranges
+# scenario: Scenario: Candidate reported for copy-paste inside one diff
+#   Given a diff whose two hunks add the same 6-normalized-line block
+#   When the maintainer runs the checker with --diff base head
+#   Then one candidate is reported naming both added locations
+def test_diff_copy_paste_within_one_diff_reports_both_added_locations(tmp_path):
+    filler_a = ["alpha fill %02d" % i for i in range(8)]
+    filler_b = ["bravo fill %02d" % i for i in range(8)]
+    base_file = filler_a + ["# divider line"] + filler_b
+    head_file = (
+        filler_a[:4] + BLOCK + filler_a[4:]
+        + ["# divider line"]
+        + filler_b[:4] + BLOCK + filler_b[4:]
+    )
+    repo = make_repo(tmp_path, {"work.py": base_file})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "work.py").write_text(render(head_file), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("work.py", 5, 12, ""),
+        ("work.py", 22, 29, ""),
+    ]
+
+
+def test_diff_binary_base_file_is_skipped_and_noted(tmp_path):
+    repo = make_repo(tmp_path, {
+        "lib.py": ["# lib header"] + BLOCK,
+        "pic.dat": b"\xff\xfe\x00 not utf-8 \xfa",
+    })
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    assert [(s.path, s.reason) for s in report.skipped] == [
+        ("pic.dat", "not decodable as text"),
+    ]

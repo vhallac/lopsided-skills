@@ -22,8 +22,11 @@ location.
 
 from __future__ import annotations
 
+import ast
+import re
+import subprocess
 from dataclasses import dataclass
-from typing import Iterable, Sequence
+from typing import Iterable, Iterator, Sequence
 
 MIN_BLOCK_LINES = 6
 
@@ -39,6 +42,7 @@ class Location:
     path: str
     start_line: int
     end_line: int
+    label: str = ""  # corpus side marker in diff mode (e.g. " (base)")
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,7 @@ class _Doc:
     path: str
     texts: tuple[str, ...]
     provenance: tuple[int, ...]  # original 1-based line number per kept line
+    label: str = ""  # propagated onto every Location of this document
 
 
 def normalize_lines(raw_lines: Iterable[str]) -> list[tuple[str, int]]:
@@ -84,14 +89,14 @@ def window_fingerprint(line_hashes: Sequence[int], start: int) -> int:
 
 
 def _extend_match(
-    docs: Sequence[_Doc], doc_a: int, start_a: int, doc_b: int, start_b: int
+    a: _Doc, start_a: int, b: _Doc, start_b: int, *, same_doc: bool
 ) -> tuple[tuple[str, ...], Location, Location] | None:
     """Verify a fingerprint hit and extend it to the maximal common block.
 
     Returns (block lines, location a, location b), or None when the hit is a
-    fingerprint collision or the two locations overlap within one document.
+    fingerprint collision or the two locations overlap within one document
+    (`same_doc` true).
     """
-    a, b = docs[doc_a], docs[doc_b]
     for offset in range(MIN_BLOCK_LINES):
         if a.texts[start_a + offset] != b.texts[start_b + offset]:
             return None  # fingerprint collision
@@ -102,12 +107,54 @@ def _extend_match(
     while start_a > 0 and start_b > 0 and a.texts[start_a - 1] == b.texts[start_b - 1]:
         start_a -= 1
         start_b -= 1
-    if doc_a == doc_b and not (end_a <= start_b or end_b <= start_a):
+    if same_doc and not (end_a <= start_b or end_b <= start_a):
         return None  # self-overlap
     block = tuple(a.texts[start_a:end_a])
-    loc_a = Location(a.path, a.provenance[start_a], a.provenance[end_a - 1])
-    loc_b = Location(b.path, b.provenance[start_b], b.provenance[end_b - 1])
+    loc_a = Location(a.path, a.provenance[start_a], a.provenance[end_a - 1], a.label)
+    loc_b = Location(b.path, b.provenance[start_b], b.provenance[end_b - 1], b.label)
     return block, loc_a, loc_b
+
+
+def _doc_from_lines(path: str, raw_lines: Iterable[str], label: str = "") -> _Doc:
+    norm = normalize_lines(raw_lines)
+    return _Doc(path, tuple(t for t, _ in norm), tuple(n for _, n in norm), label)
+
+
+def _build_index(docs: Sequence[_Doc]) -> dict[int, list[tuple[int, int]]]:
+    """Window fingerprints of every doc -> [(doc index, window start), ...]."""
+    index: dict[int, list[tuple[int, int]]] = {}
+    for doc_idx, doc in enumerate(docs):
+        hashes = [line_hash(t) for t in doc.texts]
+        for start in range(len(doc.texts) - MIN_BLOCK_LINES + 1):
+            index.setdefault(window_fingerprint(hashes, start), []).append((doc_idx, start))
+    return index
+
+
+def _group_intra_pairs(
+    docs: Sequence[_Doc],
+    index: dict[int, list[tuple[int, int]]],
+    grouped: dict[tuple[str, ...], set[Location]],
+) -> None:
+    """Match docs against each other (and themselves) into `grouped`."""
+    for entries in index.values():
+        for i, (doc_a, start_a) in enumerate(entries):
+            for doc_b, start_b in entries[i + 1:]:
+                match = _extend_match(
+                    docs[doc_a], start_a, docs[doc_b], start_b, same_doc=(doc_a == doc_b)
+                )
+                if match is None:
+                    continue
+                block, loc_a, loc_b = match
+                grouped.setdefault(block, set()).update((loc_a, loc_b))
+
+
+def _sorted_candidates(grouped: dict[tuple[str, ...], set[Location]]) -> list[Candidate]:
+    candidates = [
+        Candidate(lines=block, locations=tuple(sorted(locations)))
+        for block, locations in grouped.items()
+    ]
+    candidates.sort(key=lambda c: (c.locations, c.lines))
+    return candidates
 
 
 def find_candidates(documents: Iterable[tuple[str, str]]) -> list[Candidate]:
@@ -118,32 +165,11 @@ def find_candidates(documents: Iterable[tuple[str, str]]) -> list[Candidate]:
     carries the block at its maximal extent with every location it occurs at,
     ordered by (path, start_line, end_line).
     """
-    docs = []
-    for path, text in documents:
-        norm = normalize_lines(text.splitlines())
-        docs.append(_Doc(path, tuple(t for t, _ in norm), tuple(n for _, n in norm)))
-    index: dict[int, list[tuple[int, int]]] = {}
-    for doc_idx, doc in enumerate(docs):
-        hashes = [line_hash(t) for t in doc.texts]
-        for start in range(len(doc.texts) - MIN_BLOCK_LINES + 1):
-            index.setdefault(window_fingerprint(hashes, start), []).append((doc_idx, start))
-
+    docs = [_doc_from_lines(path, text.splitlines()) for path, text in documents]
+    index = _build_index(docs)
     grouped: dict[tuple[str, ...], set[Location]] = {}
-    for entries in index.values():
-        for i, (doc_a, start_a) in enumerate(entries):
-            for doc_b, start_b in entries[i + 1:]:
-                match = _extend_match(docs, doc_a, start_a, doc_b, start_b)
-                if match is None:
-                    continue
-                block, loc_a, loc_b = match
-                grouped.setdefault(block, set()).update((loc_a, loc_b))
-
-    candidates = [
-        Candidate(lines=block, locations=tuple(sorted(locations)))
-        for block, locations in grouped.items()
-    ]
-    candidates.sort(key=lambda c: (c.locations, c.lines))
-    return candidates
+    _group_intra_pairs(docs, index, grouped)
+    return _sorted_candidates(grouped)
 
 
 PREVIEW_LINES = 3
@@ -212,7 +238,7 @@ def render_report(report: ScanReport) -> str:
     parts: list[str] = []
     for candidate in report.candidates:
         for loc in candidate.locations:
-            parts.append(f"{loc.path}:{loc.start_line}-{loc.end_line}")
+            parts.append(f"{loc.path}:{loc.start_line}-{loc.end_line}{loc.label}")
         parts.extend(f"  {line}" for line in candidate.lines[:PREVIEW_LINES])
         parts.append("")
     parts.append(_summary_line(report))
@@ -229,3 +255,193 @@ def _summary_line(report: ScanReport) -> str:
         notes = ", ".join(f"{s.path} ({s.reason})" for s in report.skipped)
         return f"{head}; skipped: {notes}"
     return head
+
+
+# --- diff mode (issue #125) -------------------------------------------------
+#
+# --diff <base> [head] scans the added lines of one change against (a) the
+# rest of the same change -- the intra-diff corpus, one document per hunk --
+# and (b) the code that existed at base -- the base-tree corpus, streamed
+# once via git ls-tree + git cat-file --batch. The scan is inverted: the
+# window index is built from the change (small) and the base tree is never
+# indexed, so memory stays proportional to the change plus hits, not to tree
+# size. Base-side match locations carry the label " (base)".
+
+_BASE_LABEL = " (base)"
+_HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+class GitError(RuntimeError):
+    """A git invocation needed by diff mode failed (e.g. unknown revision)."""
+
+
+def _run_git_bytes(repo: str, args: list[str]) -> bytes:
+    proc = subprocess.run(["git", "-C", repo, *args], capture_output=True)
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", "replace").strip()
+        raise GitError(detail or f"git {' '.join(args)} failed")
+    return proc.stdout
+
+
+def _diff_path(field: str) -> str:
+    if field.startswith('"'):
+        try:
+            field = ast.literal_eval(field)
+        except (SyntaxError, ValueError):
+            field = field.strip('"')
+    return field
+
+
+def _has_surrogates(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _parse_added_hunks(diff_text: str) -> tuple[list[_Doc], list[SkippedFile]]:
+    """One document per hunk: its added lines with head-side line numbers.
+
+    A hunk whose added lines are not decodable as text is skipped and noted
+    (assumption A-2).
+    """
+    docs: list[_Doc] = []
+    skipped: list[SkippedFile] = []
+    path: str | None = None
+    added: list[tuple[str, int]] = []
+    in_hunk = False
+    next_head = 0
+    rem_old = rem_new = 0
+
+    def flush() -> None:
+        nonlocal added
+        if path is not None and added:
+            if any(_has_surrogates(t) for t, _ in added):
+                skipped.append(SkippedFile(path, "not decodable as text"))
+            else:
+                docs.append(
+                    _Doc(path, tuple(t for t, _ in added), tuple(n for _, n in added))
+                )
+        added = []
+
+    for line in diff_text.splitlines():
+        if in_hunk:
+            if line.startswith("\\"):
+                continue
+            if line.startswith("+"):
+                added.append((line[1:], next_head))
+                next_head += 1
+                rem_new -= 1
+            elif line.startswith("-"):
+                rem_old -= 1
+            else:
+                next_head += 1
+                rem_old -= 1
+                rem_new -= 1
+            if rem_old <= 0 and rem_new <= 0:
+                in_hunk = False
+            continue
+        if line.startswith("+++ "):
+            flush()
+            field = line[4:].split("\t", 1)[0]
+            path = None if field == "/dev/null" else _diff_path(field)
+        elif line.startswith("@@"):
+            flush()
+            match = _HUNK_HEADER.match(line)
+            if match and path is not None:
+                in_hunk = True
+                next_head = int(match.group(3))
+                rem_old = int(match.group(2) or 1)
+                rem_new = int(match.group(4) or 1)
+    flush()
+    return docs, skipped
+
+
+def _read_exactly(stream, count: int) -> bytes:
+    chunks: list[bytes] = []
+    while count > 0:
+        chunk = stream.read(count)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        count -= len(chunk)
+    return b"".join(chunks)
+
+
+def _iter_base_blobs(base: str, repo: str) -> Iterator[tuple[str, bytes]]:
+    """Yield (path, raw bytes) of every blob in the base tree, streamed once."""
+    listing = _run_git_bytes(repo, ["ls-tree", "-r", "-z", base])
+    entries: list[tuple[str, str]] = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, path = record.split(b"\t", 1)
+        _mode, obj_type, sha = meta.split()
+        if obj_type == b"blob":
+            entries.append((path.decode("utf-8", "surrogateescape"), sha.decode("ascii")))
+    if not entries:
+        return
+    proc = subprocess.Popen(
+        ["git", "-C", repo, "cat-file", "--batch"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    try:
+        for path, sha in entries:
+            proc.stdin.write(sha.encode("ascii") + b"\n")
+            proc.stdin.flush()
+            header = proc.stdout.readline().split()
+            if len(header) != 3:  # "<sha> missing" -- defensive
+                continue
+            yield path, _read_exactly(proc.stdout, int(header[2]))
+            _read_exactly(proc.stdout, 1)  # trailing newline
+    finally:
+        proc.stdin.close()
+        proc.stdout.close()
+        proc.wait()
+
+
+def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanReport:
+    """Collect candidates for --diff base [head] (the change against base).
+
+    The corpus is the added lines of `git diff --unified=0 base [head]`, one
+    document per hunk with head-side line numbers, with the head defaulting
+    to the working tree (assumption A-3). They match each other (intra-diff
+    copy-paste, self-overlap excluded) and the base tree, which is streamed
+    once and never indexed (inverted scan). Every base-side location carries
+    the label " (base)"; base files failing strict UTF-8 decoding are treated
+    as binary: skipped and noted (assumption A-2). A bad revision raises
+    GitError -- the internal-error path.
+    """
+    diff_args = ["diff", "--unified=0", "--no-color", "--no-prefix", base]
+    if head is not None:
+        diff_args.append(head)
+    diff_args.append("--")
+    diff_text = _run_git_bytes(repo, diff_args).decode("utf-8", "surrogateescape")
+    change_docs, skipped = _parse_added_hunks(diff_text)
+
+    grouped: dict[tuple[str, ...], set[Location]] = {}
+    index = _build_index(change_docs)
+    _group_intra_pairs(change_docs, index, grouped)
+
+    for path, raw in _iter_base_blobs(base, repo):
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            skipped.append(SkippedFile(path, "not decodable as text"))
+            continue
+        base_doc = _doc_from_lines(path, text.splitlines(), label=_BASE_LABEL)
+        hashes = [line_hash(t) for t in base_doc.texts]
+        for start_b in range(len(base_doc.texts) - MIN_BLOCK_LINES + 1):
+            hits = index.get(window_fingerprint(hashes, start_b))
+            for doc_idx, start_a in hits or ():
+                match = _extend_match(
+                    change_docs[doc_idx], start_a, base_doc, start_b, same_doc=False
+                )
+                if match is None:
+                    continue
+                block, loc_a, loc_b = match
+                grouped.setdefault(block, set()).update((loc_a, loc_b))
+
+    return ScanReport(
+        candidates=tuple(_sorted_candidates(grouped)),
+        skipped=tuple(dict.fromkeys(skipped)),
+    )
