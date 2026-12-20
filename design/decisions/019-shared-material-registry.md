@@ -8,7 +8,7 @@ Issue #123: some material is genuinely shared between skills — a script
 carried by two skills (`scripts/rounds.py` in `publish-review` and
 `review-change`), a markdown fragment that must stay verbatim-identical
 across carriers, or a pointer-style reference to another skill. Decision
-017 established self-containment for scripts: each carrier ships its own
+018 established self-containment for scripts: each carrier ships its own
 copy, duplication accepted, an ad-hoc lint compared the `test_rounds.py`
 copies. That guarded exactly one known case. Nothing recorded which other
 items were shared intentionally, what counted as shared material, or how
@@ -38,7 +38,7 @@ names every such item and its disposition.
   gate: this repo has no CI workflow, the command itself is the gate.
 - **The kinds are exhaustive.** Each entry is `reference`, `script`, or
   `fragment`. Introducing a fourth kind requires a new decision.
-- **Extends 017, supersedes nothing.** 017's rationale (self-containment,
+- **Extends 018, supersedes nothing.** 018's rationale (self-containment,
   no cross-skill references) applies unchanged and is tightened: a
   reference between skills states a dependency, nothing else; its
   script-specific rule generalizes: *all* shared material is duplicated into each carrier, not
