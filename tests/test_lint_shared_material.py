@@ -397,5 +397,88 @@ class TestScopeRules(LintFixture):
         self.assertIn(CLEAN_MESSAGE, report)
 
 
+class TestRegistryHandling(LintFixture):
+    """Registry validation and per-kind pair resolution (issue #124,
+    tests/shared-material.json contract). Sibling of the EXT-3 claim over the
+    validation branches invalid JSON does not reach, plus the SC-7 kind
+    resolution. The resolution test is direct because end-to-end script-entry
+    suppression is unreachable under scope rule 3 on any tree."""
+
+    # claim: issue-124-candidate-lint-EXT-3/E3.a/test_malformed_registry_variants_fail
+    # claim text: any malformed registry content beyond invalid JSON — a top level that is not a list, an entry that is not an object, a missing or empty id, an unknown kind, empty carriers, or a script entry without a path — is an internal error: reported and nonzero exit
+    # scenario: Scenario Outline: malformed registry entries are internal errors
+    #   Given a shared-material registry whose content is <malformation>
+    #   When the lint runs
+    #   Then the internal error is reported and the exit status is nonzero
+    #
+    #   Examples:
+    #     | malformation |
+    #     | a top level that is not a list |
+    #     | an entry that is not an object |
+    #     | an entry with a missing or empty id |
+    #     | an entry with an unknown kind |
+    #     | an entry with empty carriers |
+    #     | a script entry without a path |
+    def test_malformed_registry_variants_fail(self):
+        """EXT-3 sibling: every load_registry validation branch beyond invalid
+        JSON is an internal error — reported on stderr, nonzero exit."""
+        registry_path = "tests/shared-material.json"
+        variants = [
+            # top level is not a list
+            {"id": "x", "kind": "reference", "carriers": ["alpha"]},
+            # entry is not an object
+            ["just a string"],
+            # entry with a missing id
+            [{"kind": "reference", "carriers": ["alpha"]}],
+            # entry with a blank id
+            [{"id": "   ", "kind": "reference", "carriers": ["alpha"]}],
+            # entry with an unknown kind
+            [{"id": "x", "kind": "docs", "carriers": ["alpha"]}],
+            # entry with empty carriers
+            [{"id": "x", "kind": "reference", "carriers": []}],
+            # script entry without a path
+            [{"id": "x", "kind": "script", "carriers": ["alpha"]}],
+        ]
+        for variant in variants:
+            with self.subTest(variant=variant):
+                repo = self.make_repo(skills={
+                    "skills/alpha/SKILL.md": doc_with(
+                        SHARED_BLOCK, "alpha filler text"),
+                })
+                (repo / registry_path).write_text(json.dumps(variant))
+                proc = self.run_subprocess_lint(repo)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("internal error", proc.stderr)
+
+    # claim: issue-124-candidate-lint-SC-7/2/test_registered_pairs_resolve_per_kind
+    # claim text: registry entries resolve to the file pairs they suppress per kind — a script entry at the entry path, a fragment entry at the carrier SKILL.md default; a pathless non-fragment entry resolves to no pair and is skipped
+    # scenario: Scenario: registry entries resolve per kind
+    #   Given a registry entry of each kind
+    #   When the lint resolves the entry file pair
+    #   Then a script entry resolves at the entry path
+    #   And a fragment entry resolves at the carrier SKILL.md default
+    #   And a pathless non-fragment entry resolves to no pair and is skipped
+    def test_registered_pairs_resolve_per_kind(self):
+        """SC-7: per-kind resolution of registered_pairs — script entries at
+        the entry path, fragments at the carrier SKILL.md default, pathless
+        non-fragment entries contribute no pair."""
+        entries = [
+            {"id": "shared-tool", "kind": "script",
+             "carriers": ["alpha", "beta"], "path": "scripts/tool.sh"},
+            {"id": "shared-table", "kind": "fragment",
+             "carriers": ["alpha", "beta"]},
+            {"id": "shared-ref", "kind": "reference",
+             "carriers": ["alpha", "beta"]},
+        ]
+        pairs = lint.registered_pairs(entries)
+        self.assertIn(frozenset(("skills/alpha/scripts/tool.sh",
+                                 "skills/beta/scripts/tool.sh")), pairs)
+        self.assertIn(frozenset(("skills/alpha/SKILL.md",
+                                 "skills/beta/SKILL.md")), pairs)
+        # The pathless reference entry resolves to no pair and is skipped:
+        # exactly the two resolvable pairs exist.
+        self.assertEqual(len(pairs), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
