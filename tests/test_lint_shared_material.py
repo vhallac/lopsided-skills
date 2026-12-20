@@ -380,6 +380,22 @@ class TestScopeRules(LintFixture):
         self.assertEqual(status, 0)
         self.assertIn(CLEAN_MESSAGE, report)
 
+    # claim: issue-124-candidate-lint-BR-3/BVR-3/test_extensionless_scripts_under_scripts_dir_excluded
+    # claim text: scriptness is structural — a file with no script suffix but a scripts/ directory component is still a script, so such pairs never become candidates (maintainer scope rule 3; structural definition per R1.F5 operator amendment)
+    # scenario: Scenario: scriptness is structural for files under scripts/
+    #   Given two files in different skills sharing a block of 6 consecutive normalized lines
+    #   And each file has no suffix and a scripts/ directory component
+    #   When the lint runs
+    #   Then no candidate pair is reported and the clean message prints
+    def test_extensionless_scripts_under_scripts_dir_excluded(self):
+        repo = self.make_repo(skills={
+            "skills/alpha/scripts/Makefile": doc_with(SHARED_BLOCK, "alpha make"),
+            "skills/beta/scripts/Makefile": doc_with(SHARED_BLOCK, "beta make"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn(CLEAN_MESSAGE, report)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

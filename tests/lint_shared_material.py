@@ -69,8 +69,10 @@ def is_test_file(path):
 
 
 def is_script_file(path):
-    """Scope rule 3: scripts are duplicated fully or not at all."""
-    return path.suffix in SCRIPT_SUFFIXES
+    """Scope rule 3: scripts are duplicated fully or not at all.
+    Structural rule: any file under a scripts/ directory is a script,
+    regardless of suffix; the suffix whitelist also applies elsewhere."""
+    return "scripts" in path.parts or path.suffix in SCRIPT_SUFFIXES
 
 
 def skill_of(path, skills_root):
