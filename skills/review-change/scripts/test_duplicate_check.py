@@ -103,7 +103,7 @@ def test_threshold_six_normalized_lines_report_a_candidate():
 # claim: issue-125-BR-1/BVR-1/test_threshold_five_normalized_lines_report_no_candidate
 # claim text: a block of 5 consecutive normalized lines occurring at two distinct
 #   locations is below the candidate threshold and produces no candidate
-# scenario: Scenario Outline: Threshold boundary at 6 normalized lines
+# scenario: Scenario: Threshold boundary below 6 normalized lines
 #   Given a block of 5 consecutive normalized lines occurs at two distinct locations
 #   When the maintainer runs the checker
 #   Then no candidate is reported
@@ -154,10 +154,10 @@ def test_file_set_names_both_locations_for_a_shared_block(tmp_path):
 # claim text: file-set mode counts two disjoint copies of a block within one
 #   named file as a pair naming both locations (assumption A-1), while a copy
 #   overlapping its own location stays excluded by the core
-# scenario: Scenario: Candidate reported for a pair in file-set mode
-#   Given two named files sharing a 6-normalized-line block
-#   When the maintainer runs the checker with --files file1 file2
-#   Then a candidate is reported naming both file locations and line ranges
+# scenario: Scenario: Disjoint copies within one named file are a pair
+#   Given one named file containing two disjoint copies of a 6-normalized-line block
+#   When the maintainer runs the checker with --files on that file
+#   Then one candidate is reported naming both locations with line ranges
 def test_file_set_disjoint_copies_within_one_file_are_a_pair(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK + ["# separator line"] + BLOCK)
     report = dc.scan_files([a])
@@ -192,9 +192,10 @@ def test_report_shows_locations_preview_and_closing_summary(tmp_path):
 
 
 # claim: issue-125-EXT-1/E1/test_skip_missing_or_undecodable_file_is_noted
-# claim text: in file-set mode a missing or non-UTF-8 file is skipped, the
-#   closing summary notes both skips, and the scan still completes over the
-#   remaining files
+# claim text: a missing or non-UTF-8 file is skipped and the skip is noted while
+#   the scan still completes over the remaining files — in file-set mode for
+#   named files, and in diff mode for base-tree blobs failing strict UTF-8
+#   decoding, which are treated as binary (assumption A-2)
 # scenario: Scenario: Missing or undecodable file is skipped and noted
 #   Given a named file that is missing or not decodable as text
 #   When the maintainer runs the checker with --files
@@ -345,14 +346,11 @@ def test_diff_names_head_side_and_base_side_for_a_copied_block(tmp_path):
 # claim text: a head-side copy shrunk below 6 normalized lines is below the
 #   candidate threshold even though the base tree still holds the block: no
 #   candidate is reported
-# scenario: Scenario: Candidate reported for a block copied from the base tree
+# scenario: Scenario: Below-threshold copy from the base tree is no candidate
 #   Given a base tree containing a 6-normalized-line block in one file
-#   And a head whose diff adds a copy of that block in another file
+#   And a head whose diff adds a shrunk 5-line copy of that block
 #   When the maintainer runs the checker with --diff base head
-#   Then a candidate is reported naming the head-side path and line range
-#   And the base-side location path and line range
-#   And a preview of the shared block
-#   And the run exits 0
+#   Then no candidate is reported
 def test_diff_below_threshold_copy_is_no_candidate(tmp_path):
     repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
     base = run_git(repo, "rev-parse", "HEAD")
@@ -367,12 +365,11 @@ def test_diff_below_threshold_copy_is_no_candidate(tmp_path):
 # claim text: when the added block exists at several base-side sites the report
 #   is one candidate for the block listing the head-side range and every
 #   base-side match location (grouped reporting), not one block per pair
-# scenario: Scenario: Candidate reported for a block copied from the base tree
-#   Given a base tree containing a 6-normalized-line block in one file
+# scenario: Scenario: Block copied from the base tree at several sites
+#   Given a base tree containing a 6-normalized-line block in two different files
 #   And a head whose diff adds a copy of that block in another file
 #   When the maintainer runs the checker with --diff base head
-#   Then a candidate is reported naming the head-side path and line range
-#   And the base-side location path and line range
+#   Then one candidate is reported listing the head-side location and every base-side location
 #   And a preview of the shared block
 #   And the run exits 0
 def test_diff_matches_at_several_base_sites_group_into_one_candidate(tmp_path):
@@ -398,13 +395,12 @@ def test_diff_matches_at_several_base_sites_group_into_one_candidate(tmp_path):
 # claim text: with no explicit head, --diff base compares the base tree against
 #   the working tree (assumption A-3) and reports the same candidate naming
 #   both sides
-# scenario: Scenario: Candidate reported for a block copied from the base tree
+# scenario: Scenario: Candidate reported for an uncommitted working-tree copy
 #   Given a base tree containing a 6-normalized-line block in one file
-#   And a head whose diff adds a copy of that block in another file
-#   When the maintainer runs the checker with --diff base head
-#   Then a candidate is reported naming the head-side path and line range
-#   And the base-side location path and line range
-#   And a preview of the shared block
+#   And a working-tree change adding a copy of that block (staged, uncommitted)
+#   When the maintainer runs the checker with --diff base and no head
+#   Then a candidate is reported naming the base-side location labelled " (base)"
+#   And the working-tree side location and line range
 #   And the run exits 0
 def test_diff_head_defaults_to_the_working_tree(tmp_path):
     repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
@@ -450,6 +446,16 @@ def test_diff_copy_paste_within_one_diff_reports_both_added_locations(tmp_path):
     ]
 
 
+# claim: issue-125-EXT-1/E2/test_diff_binary_base_file_is_skipped_and_noted
+# claim text: a base-tree blob that is not decodable as UTF-8 is treated as
+#   binary: skipped and noted in the report, while the scan still completes and
+#   reports candidates over the remaining files (assumption A-2)
+# scenario: Scenario: Binary base blob is skipped and noted
+#   Given a base tree holding a binary blob next to a text file with a 6-normalized-line block
+#   And a head whose diff adds a copy of the block
+#   When the maintainer runs the checker with --diff base head
+#   Then the blob is skipped and noted
+#   And the candidate for the copied block is still reported
 def test_diff_binary_base_file_is_skipped_and_noted(tmp_path):
     repo = make_repo(tmp_path, {
         "lib.py": ["# lib header"] + BLOCK,
@@ -558,6 +564,14 @@ def test_error_bad_revision_is_reported_and_exits_nonzero(tmp_path):
     assert proc.stderr.strip()
 
 
+# claim: issue-125-EXT-4/E1/test_error_usage_error_exits_nonzero
+# claim text: a usage error (no scan mode given) exits nonzero via argparse --
+#   the complement of the completed-scan exit-0 contract
+# scenario: Scenario: Usage error exits nonzero
+#   Given the checker is invoked without a scan mode
+#   When the maintainer runs the checker
+#   Then argparse reports the usage error
+#   And the run exits nonzero
 def test_error_usage_error_exits_nonzero(tmp_path):
     proc = run_cli([], tmp_path)
     assert proc.returncode != 0
