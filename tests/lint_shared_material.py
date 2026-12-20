@@ -44,13 +44,7 @@ REGISTRY_KINDS = ("reference", "script", "fragment")
 # schema stays untouched (decision 019: kinds are exhaustive; a schema change
 # would require a new decision). One reason per entry; keyed by the frozenset
 # of repo-relative paths.
-EXCLUDED_PAIRS = {
-    frozenset((
-        "skills/review-change/scripts/worktree.sh",
-        "skills/worktree-management/scripts/worktree.sh",
-    )): "same basename, deliberately different tools; verified: 17 of 98 "
-        "lines common, all git plumbing (issue #124 design decisions)",
-}
+EXCLUDED_PAIRS = {}
 
 
 # Extensions treated as scripts for scope rule 3.

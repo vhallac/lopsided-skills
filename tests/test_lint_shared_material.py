@@ -207,10 +207,8 @@ class TestScenarioScenarios(LintFixture):
     #   When the lint runs
     #   Then no warning names the pair
     def test_excluded_pair_not_warned(self):
-        """SC-4: a pair on the exclusion list is not warned. The mechanism is
-        exercised on a fixture pair (the real worktree.sh seed is suppressed by
-        scope rule 3 — scripts are out of scope — and its documented reason is
-        checked below)."""
+        """SC-4: a pair on the exclusion list is not warned — the mechanism
+        is exercised on a fixture pair."""
         pair = ("skills/alpha/SKILL.md", "skills/beta/NOTES.md")
         repo = self.make_repo(skills={
             "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK, "alpha filler text"),
@@ -226,13 +224,6 @@ class TestScenarioScenarios(LintFixture):
         report, status = run_lint_on(repo)
         self.assertEqual(status, 0)
         self.assertIn(CLEAN_MESSAGE, report)
-        # The real seed pair stays registered with a documented reason.
-        seed = frozenset((
-            "skills/review-change/scripts/worktree.sh",
-            "skills/worktree-management/scripts/worktree.sh",
-        ))
-        self.assertIn(seed, lint.EXCLUDED_PAIRS)
-        self.assertTrue(lint.EXCLUDED_PAIRS[seed].strip())
 
     # claim: issue-124-candidate-lint-SC-5/3/test_report_content_and_summary
     # claim text: every warning lists both file paths, line ranges, the first lines of the shared block, and the disposition reminder to register, deduplicate, or leave; a closing summary line is printed
@@ -251,6 +242,13 @@ class TestScenarioScenarios(LintFixture):
         report, status = run_lint_on(repo)
         self.assertEqual(status, 0)
         self.assertIn("WARNING: possible unregistered shared material", report)
+        # Both paths and their line ranges of the shared block are listed.
+        self.assertIn("skills/alpha/SKILL.md  lines 2-7", report)
+        self.assertIn("skills/beta/NOTES.md  lines 2-7", report)
+        # The shared-block preview carries the first lines of the block.
+        self.assertIn("shared block (first 3 of 6 normalized lines):", report)
+        self.assertIn("    | shared block line one of the candidate pair",
+                      report)
         self.assertIn("disposition: register via tests/shared-material.json,"
                       " deduplicate by hand, or leave", report)
         self.assertIn("Summary: 1 candidate pair(s);", report)
