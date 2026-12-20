@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import re
 import subprocess
 import sys
@@ -210,10 +211,11 @@ class SkippedFile:
 
 @dataclass(frozen=True)
 class ScanReport:
-    """Result of one completed scan: candidates plus the files it skipped."""
+    """Result of one completed scan: candidates, skips, identical-file groups."""
 
     candidates: tuple[Candidate, ...]
     skipped: tuple[SkippedFile, ...]
+    identical: tuple[tuple[str, ...], ...] = ()  # content-hash groups of size >= 2
 
 
 def _read_text(path: str) -> tuple[str | None, str | None]:
@@ -235,20 +237,29 @@ def scan_files(paths: Iterable[str]) -> ScanReport:
     Missing or non-decodable files are skipped and recorded with their reason;
     every other file becomes one document for find_candidates, which excludes
     self-overlapping locations while keeping disjoint pairs within one file.
-    A completed scan is just this function returning -- it never raises for a
-    bad file.
+    Content-identical files are deduplicated on their hash before pairing and
+    reported as an identical-files warning group instead (a path passed twice
+    is not a duplication -- review R1.F8). A completed scan is just this
+    function returning -- it never raises for a bad file.
     """
     documents: list[tuple[str, str]] = []
     skipped: list[SkippedFile] = []
+    groups: dict[str, list[str]] = {}
     for path in paths:
         text, reason = _read_text(path)
         if reason is not None:
             skipped.append(SkippedFile(path, reason))
+            continue
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if digest in groups:
+            groups[digest].append(path)
         else:
+            groups[digest] = [path]
             documents.append((path, text))
     return ScanReport(
         candidates=tuple(find_candidates(documents)),
         skipped=tuple(skipped),
+        identical=tuple(tuple(g) for g in groups.values() if len(g) > 1),
     )
 
 
@@ -270,16 +281,20 @@ def render_report(report: ScanReport) -> str:
     """Render the shared report shape: one block per candidate, summary last.
 
     Each candidate block lists every location as path plus line range, then a
-    preview of the shared block's first PREVIEW_LINES lines. The closing
-    summary names the candidate count (or the message "no duplicated blocks
-    found" when clean) and notes every skipped file. Paths are sanitized so a
-    non-UTF-8 name renders as backslash-replaced text instead of crashing.
+    preview of the shared block's first PREVIEW_LINES lines. Content-identical
+    files follow as separate warning lines, then the closing summary names the
+    candidate count (or the message "no duplicated blocks found" when clean)
+    and notes every skipped file. Paths are sanitized so a non-UTF-8 name
+    renders as backslash-replaced text instead of crashing.
     """
     parts: list[str] = []
     for candidate in report.candidates:
         for loc in candidate.locations:
             parts.append(f"{_safe_render(loc.path)}:{loc.start_line}-{loc.end_line}{loc.label}")
         parts.extend(f"  {line}" for line in candidate.lines[:PREVIEW_LINES])
+        parts.append("")
+    for group in report.identical:
+        parts.append("identical files: " + ", ".join(_safe_render(p) for p in group))
         parts.append("")
     parts.append(_summary_line(report))
     return "\n".join(parts)

@@ -140,7 +140,9 @@ def write_file(tmp_path, name, lines):
 #   And the run exits 0
 def test_file_set_names_both_locations_for_a_shared_block(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
-    b = write_file(tmp_path, "b.txt", BLOCK)
+    # R1.F8: byte-identical files are now an identical-files warning, so the
+    # shared-block pair fixture carries a trailing marker line to stay distinct.
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
     report = dc.scan_files([a, b])
     assert len(report.candidates) == 1
     (candidate,) = report.candidates
@@ -177,7 +179,7 @@ def test_file_set_disjoint_copies_within_one_file_are_a_pair(tmp_path):
 #   And the report ends with a closing summary of the candidate count
 def test_report_shows_locations_preview_and_closing_summary(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
-    b = write_file(tmp_path, "b.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
     assert dc.render_report(dc.scan_files([a, b])) == "\n".join([
         f"{a}:1-8",
         f"{b}:1-8",
@@ -201,7 +203,7 @@ def test_report_shows_locations_preview_and_closing_summary(tmp_path):
 #   And the scan completes with exit 0
 def test_skip_missing_or_undecodable_file_is_noted(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
-    b = write_file(tmp_path, "b.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
     missing = str(tmp_path / "missing.txt")
     binary = tmp_path / "binary.dat"
     binary.write_bytes(b"\xff\xfe\x00 not utf-8 \xfa")
@@ -231,6 +233,40 @@ def test_clean_file_set_reports_no_duplicated_blocks_found(tmp_path):
     report = dc.scan_files([a, b])
     assert report.candidates == ()
     assert dc.render_report(report) == "no duplicated blocks found"
+
+
+# Regression pins for review R1.F8: identical file-set inputs deduplicate on
+# content hash and identical files get a separate warning instead of a
+# one-location pseudo-candidate.
+def test_identical_paths_passed_twice_warn_instead_of_candidate(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    report = dc.scan_files([a, a])
+    assert report.candidates == ()
+    assert report.identical == ((a, a),)
+    assert dc.render_report(report) == (
+        f"identical files: {a}, {a}\n\nno duplicated blocks found"
+    )
+
+
+def test_byte_identical_files_warn_instead_of_candidates(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK)
+    report = dc.scan_files([a, b])
+    assert report.candidates == ()
+    assert report.identical == ((a, b),)
+
+
+def test_identical_dedupe_keeps_unique_file_candidates(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    other = ["xray unique one", "yankee unique two", "zulu unique three",
+             "alpha unique four", "bravo unique five", "charlie unique six",
+             "delta unique seven", "echo unique eight"]
+    unique = write_file(tmp_path, "u.txt", other + ["# separator line"] + other)
+    report = dc.scan_files([a, unique, a])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert locs(candidate) == [(unique, 1, 8), (unique, 10, 17)]
+    assert report.identical == ((a, a),)
 
 
 def run_git(repo, *args):
@@ -450,7 +486,7 @@ def run_cli(args, cwd):
 #   Then the run exits 0
 def test_exit_zero_when_scan_finds_candidates(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
-    b = write_file(tmp_path, "b.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
     proc = run_cli(["--files", a, b], tmp_path)
     assert proc.returncode == 0
     assert "1 duplicated block found" in proc.stdout
@@ -479,7 +515,7 @@ def test_exit_zero_for_diff_mode_scan(tmp_path):
 def test_repeated_identical_run_collapses_to_one_region(tmp_path):
     run = ["same repeated line"] * 500
     a = write_file(tmp_path, "a.txt", run)
-    b = write_file(tmp_path, "b.txt", run)
+    b = write_file(tmp_path, "b.txt", run + ["# b marker line"])
     report = dc.scan_files([a, b])
     assert len(report.candidates) == 1
     (candidate,) = report.candidates
@@ -511,7 +547,7 @@ def test_error_usage_error_exits_nonzero(tmp_path):
 def test_non_utf8_path_in_file_set_mode_renders_and_exits_zero(tmp_path):
     weird = tmp_path / os.fsdecode(b"caf\xe9_dup.txt")
     weird.write_text(render(BLOCK), encoding="utf-8")
-    b = write_file(tmp_path, "b.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
     proc = run_cli(["--files", str(weird), b], tmp_path)
     assert proc.returncode == 0
     assert "\\udce9" in proc.stdout
