@@ -474,6 +474,25 @@ def test_exit_zero_for_diff_mode_scan(tmp_path):
 #   When the maintainer runs the checker with --diff that revision
 #   Then the internal error is reported
 #   And the run exits nonzero
+# Regression pins for review R1.F4: a run of identical lines collapses to one
+# region — bounded candidates and locations, no O(n^2) window pairing.
+def test_repeated_identical_run_collapses_to_one_region(tmp_path):
+    run = ["same repeated line"] * 500
+    a = write_file(tmp_path, "a.txt", run)
+    b = write_file(tmp_path, "b.txt", run)
+    report = dc.scan_files([a, b])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(run)
+    assert locs(candidate) == [(a, 1, 500), (b, 1, 500)]
+
+
+def test_repeated_identical_run_within_one_file_stays_clean(tmp_path):
+    run = ["same repeated line"] * 500
+    a = write_file(tmp_path, "a.txt", run)
+    assert dc.find_candidates([("a.txt", render(run))]) == []
+
+
 def test_error_bad_revision_is_reported_and_exits_nonzero(tmp_path):
     repo = make_repo(tmp_path, {"a.txt": ["# library"]})
     proc = run_cli(["--diff", "no-such-revision"], repo)

@@ -122,12 +122,35 @@ def _doc_from_lines(path: str, raw_lines: Iterable[str], label: str = "") -> _Do
     return _Doc(path, tuple(t for t, _ in norm), tuple(n for _, n in norm), label)
 
 
+def _canonical_window_starts(texts: Sequence[str]) -> list[int]:
+    """Window starts to pair: one per identical-line run, plus every other.
+
+    Inside a run of identical lines every window shares one fingerprint and
+    extends to the same maximal block, so pairing a run's later windows
+    against anything only multiplies O(n^2) work and floods the report with
+    near-identical candidates (review R1.F4). The run's first window still
+    represents it; disjoint copies of a block live in different runs and keep
+    all their windows.
+    """
+    starts: list[int] = []
+    run_start = 0
+    for start in range(len(texts) - MIN_BLOCK_LINES + 1):
+        if start > 0 and texts[start] != texts[start - 1]:
+            run_start = start
+        uniform = all(
+            texts[start + k] == texts[start] for k in range(1, MIN_BLOCK_LINES)
+        )
+        if not (uniform and start > run_start):
+            starts.append(start)
+    return starts
+
+
 def _build_index(docs: Sequence[_Doc]) -> dict[int, list[tuple[int, int]]]:
     """Window fingerprints of every doc -> [(doc index, window start), ...]."""
     index: dict[int, list[tuple[int, int]]] = {}
     for doc_idx, doc in enumerate(docs):
         hashes = [line_hash(t) for t in doc.texts]
-        for start in range(len(doc.texts) - MIN_BLOCK_LINES + 1):
+        for start in _canonical_window_starts(doc.texts):
             index.setdefault(window_fingerprint(hashes, start), []).append((doc_idx, start))
     return index
 
@@ -447,7 +470,7 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
             continue
         base_doc = _doc_from_lines(path, text.splitlines(), label=_BASE_LABEL)
         hashes = [line_hash(t) for t in base_doc.texts]
-        for start_b in range(len(base_doc.texts) - MIN_BLOCK_LINES + 1):
+        for start_b in _canonical_window_starts(base_doc.texts):
             hits = index.get(window_fingerprint(hashes, start_b))
             for doc_idx, start_a in hits or ():
                 match = _extend_match(
