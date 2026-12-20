@@ -180,7 +180,7 @@ target resolvable by `review-change` and every run reproducible against pinned
 commits. `materialize.py` never contacts a forge; only the clone uses the
 network.
 
-Tests: `uv run --with pytest --with pyyaml python -m pytest evals/review-change/bench -q`.
+Tests: `uv run --with pytest --with pyyaml python -m pytest evals/review-change/bench -q`. PyYAML is required by the scoring tests and the reportlib tests; without it those tests skip instead of erroring (run `uv run --with pyyaml ...` for full coverage).
 
 ## Scoring
 

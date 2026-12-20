@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("yaml")
+
 from reportlib import Finding, _extract_anchor, parse_report
 
 BENCH = Path(__file__).resolve().parent.parent
