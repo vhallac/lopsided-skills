@@ -427,3 +427,61 @@ def test_diff_binary_base_file_is_skipped_and_noted(tmp_path):
     assert [(s.path, s.reason) for s in report.skipped] == [
         ("pic.dat", "not decodable as text"),
     ]
+
+
+# --- CLI surface and exit-code contract (issue #125) -----------------------
+
+
+def run_cli(args, cwd):
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "duplicate_check.py")
+    return subprocess.run(
+        [sys.executable, script, *args],
+        capture_output=True, text=True, cwd=str(cwd),
+    )
+
+
+# claim: issue-125-SC-5/4/test_exit_zero_when_scan_finds_candidates
+# claim text: a completed scan that finds at least one candidate exits 0 --
+#   findings never change the exit code of a completed scan
+# scenario: Scenario: Completed scan exits 0 regardless of findings
+#   Given a scan that finds at least one candidate
+#   When the maintainer runs the checker
+#   Then the run exits 0
+def test_exit_zero_when_scan_finds_candidates(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK)
+    proc = run_cli(["--files", a, b], tmp_path)
+    assert proc.returncode == 0
+    assert "1 duplicated block found" in proc.stdout
+
+
+def test_exit_zero_for_diff_mode_scan(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "head_new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    proc = run_cli(["--diff", base, "HEAD"], repo)
+    assert proc.returncode == 0
+    assert "1 duplicated block found" in proc.stdout
+
+
+# claim: issue-125-EXT-3/E3/test_error_bad_revision_is_reported_and_exits_nonzero
+# claim text: --diff against a base revision that does not exist reports the
+#   internal error and the run exits nonzero
+# scenario: Scenario: Internal error is reported and the run exits nonzero
+#   Given a base revision that does not exist
+#   When the maintainer runs the checker with --diff that revision
+#   Then the internal error is reported
+#   And the run exits nonzero
+def test_error_bad_revision_is_reported_and_exits_nonzero(tmp_path):
+    repo = make_repo(tmp_path, {"a.txt": ["# library"]})
+    proc = run_cli(["--diff", "no-such-revision"], repo)
+    assert proc.returncode != 0
+    assert proc.stderr.strip()
+
+
+def test_error_usage_error_exits_nonzero(tmp_path):
+    proc = run_cli([], tmp_path)
+    assert proc.returncode != 0
+    assert proc.stderr.strip()

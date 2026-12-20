@@ -22,9 +22,11 @@ location.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Iterable, Iterator, Sequence
 
@@ -445,3 +447,56 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
         candidates=tuple(_sorted_candidates(grouped)),
         skipped=tuple(dict.fromkeys(skipped)),
     )
+
+
+# --- CLI (issue #125) -------------------------------------------------------
+#
+# Exit contract: a completed scan exits 0 regardless of findings -- the
+# checker is advisory, never a gate. A usage error exits nonzero (argparse).
+# An internal error -- a bad revision, an unreadable input -- is reported on
+# stderr and exits nonzero.
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="duplicate_check.py",
+        description="Advisory duplicate-block checker: reports, never gates.",
+    )
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument(
+        "--diff",
+        nargs="+",
+        metavar="REV",
+        help="scan the added lines of the change from base REV (to HEAD, or "
+        "the working tree) against the base tree and the rest of the change",
+    )
+    modes.add_argument(
+        "--files",
+        nargs="+",
+        metavar="PATH",
+        help="scan the named files against each other",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one scan from the command line; return the process exit code."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.diff is not None and len(args.diff) > 2:
+        parser.error("--diff takes a base revision and an optional head revision")
+    try:
+        if args.diff is not None:
+            base, *rest = args.diff
+            report = scan_diff(base, rest[0] if rest else None)
+        else:
+            report = scan_files(args.files)
+    except (GitError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(render_report(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
