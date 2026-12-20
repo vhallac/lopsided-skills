@@ -130,6 +130,53 @@ class TestScenarioScenarios(LintFixture):
             self.assertIn("| {}".format(line), report)
         self.assertNotIn(CLEAN_MESSAGE, report)
 
+    # claim: issue-124-candidate-lint-SC-2/2/test_five_line_shared_block_stays_clean
+    # claim text: a pair sharing exactly 5 consecutive normalized lines is below the pinned candidate threshold and yields no warning; the clean message prints and the exit status is 0
+    # scenario: Scenario: N-1 boundary — a 5-line shared block stays clean
+    #   Given two cross-skill files sharing exactly 5 consecutive normalized lines
+    #   When the lint runs
+    #   Then no candidate pair is reported and the clean message prints
+    def test_five_line_shared_block_stays_clean(self):
+        """SC-2 N-1 boundary falsifier: 5 shared lines stay below the pinned
+        threshold of 6 — clean message, exit 0."""
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(SHARED_BLOCK[:5], "alpha filler text"),
+            "skills/beta/NOTES.md": doc_with(SHARED_BLOCK[:5], "beta filler text"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn(CLEAN_MESSAGE, report)
+        self.assertNotIn("WARNING", report)
+        self.assertNotIn("skills/alpha/SKILL.md", report)
+        self.assertNotIn("skills/beta/NOTES.md", report)
+
+    # claim: issue-124-candidate-lint-SC-2/2/test_seven_line_shared_block_warns
+    # claim text: a pair sharing exactly 7 consecutive normalized lines exceeds the pinned threshold of 6 and is reported as one warning naming both files with line ranges and a preview of the 7-line shared block
+    # scenario: Scenario: N+1 boundary — a 7-line shared block warns
+    #   Given two cross-skill files sharing exactly 7 consecutive normalized lines
+    #   When the lint runs
+    #   Then one candidate pair is reported with both paths, line ranges, and a preview of the 7-line block
+    def test_seven_line_shared_block_warns(self):
+        """SC-2 N+1 boundary falsifier: 7 shared lines cross the pinned
+        threshold — one warning with both files, line ranges, and preview."""
+        block = SHARED_BLOCK + [
+            "shared block line seven of the candidate pair",
+        ]
+        repo = self.make_repo(skills={
+            "skills/alpha/SKILL.md": doc_with(block, "alpha filler text"),
+            "skills/beta/NOTES.md": doc_with(block, "beta filler text"),
+        }, registry=[])
+        report, status = run_lint_on(repo)
+        self.assertEqual(status, 0)
+        self.assertIn("skills/alpha/SKILL.md", report)
+        self.assertIn("skills/beta/NOTES.md", report)
+        self.assertEqual(
+            report.count("WARNING: possible unregistered shared material"), 1)
+        self.assertIn("lines 2-8", report)
+        self.assertIn("shared block (first 3 of 7 normalized lines):", report)
+        for line in block[:3]:
+            self.assertIn("| {}".format(line), report)
+
     # claim: issue-124-candidate-lint-SC-3/2/test_registered_pair_suppressed
     # claim text: a candidate pair is suppressed when both files are carriers of the same tests/shared-material.json entry at the entry path
     # scenario: Scenario: Registered pair is suppressed
