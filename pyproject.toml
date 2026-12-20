@@ -9,4 +9,4 @@ package = false
 # The bench suite deliberately mirrors test_rounds.py under two dirs; the
 # default "prepend" import mode collides on basename. importlib-mode imports
 # by path instead (issue #132).
-importmode = "importlib"
+addopts = "--import-mode=importlib"
