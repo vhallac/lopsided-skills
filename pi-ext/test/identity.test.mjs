@@ -222,9 +222,15 @@ test("RC-4/RC-4: agent_rebind delivers pending replies to the replacement sessio
   const { mailboxDir, requestId } = await replacedPaneSetup();
 
   // Replacement session starts (records the replacement, binds sess-2).
+  // The polling timer is disabled (probeMs: 0, issue#135): a live timer
+  // would consume the rebound replies on its own 2s tick before the
+  // explicit probeDeliveries read below, nondeterministically emptying
+  // the assertion under load. The awaited session_start probe still
+  // fires and is awaited via lastProbe.
   const pi = fakePi();
-  agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
+  const ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2", probeMs: 0 });
   await pi.handlers.session_start({}, {});
+  await ext?.lastProbe;
 
   // The operator (or the replacement session) calls agent_rebind explicitly.
   const tool = pi.registered.find((t) => t.name === "agent_rebind");
