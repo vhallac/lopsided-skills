@@ -18,6 +18,11 @@ guard), then extended up and down to the maximal common block. Hits reaching
 the same block merge into one candidate carrying every location; hits whose two
 locations overlap are dropped -- a block is never a candidate against its own
 location.
+
+Repetitions are collapsed only when their minimal period is shorter than
+MIN_BLOCK_LINES; per-document failure tables make that period detection
+linear. Longer-period repetitions retain every window start so disjoint
+copies remain eligible for pairing and grouping.
 """
 
 from __future__ import annotations
