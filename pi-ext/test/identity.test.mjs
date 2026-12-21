@@ -1,17 +1,26 @@
 // Session identity module unit tests (scaffold contract, unit-001).
-import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 
+import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 import {
   bindingsPath,
-  loadBindings,
   bindPane,
+  loadBindings,
   resolvePane,
   resolvePaneName,
 } from "../agent-mailbox/identity.mjs";
+import agentMailboxExtension from "../agent-mailbox/index.mjs";
+import {
+  latestReplacement,
+  rebindRequester,
+  recordReplacement,
+} from "../agent-mailbox/rebind.mjs";
+import { replyOutcome } from "../agent-mailbox/reply.mjs";
+import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 
 test("bindings live under <mailboxDir>/ext, not in the store root", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agent-mailbox-"));
@@ -114,12 +123,6 @@ test("resolvePaneName falls back to HC_TERMINAL_ID when AGENT_PANE and HERDR_PAN
 });
 
 // ---- unit-007: session identity, pane-name reuse, and explicit rebind ----
-
-import { recordReplacement, rebindRequester, rebindPaneRequests, latestReplacement } from "../agent-mailbox/rebind.mjs";
-import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
-import { replyOutcome } from "../agent-mailbox/reply.mjs";
-import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
-import agentMailboxExtension from "../agent-mailbox/index.mjs";
 
 function fakePi() {
   const registered = [];
