@@ -3,7 +3,7 @@
 Each index line carries the decision's latest amendment date, updated in the
 same commit as the amending change (precedent: `e65003e`).
 
-019 — shared-material-registry — accepted
+019 — shared-material-registry — accepted (amended 2026-12-20)
 018 — skill-script-relative-paths — accepted
 017 — contract-authoring-plan-work — proposed
 016 — agent-mailbox-extension-architecture — accepted (amended 2026-11-14)

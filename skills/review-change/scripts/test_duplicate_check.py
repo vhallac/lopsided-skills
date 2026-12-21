@@ -1,0 +1,737 @@
+"""Tests for duplicate_check.py — detection core (issue #125).
+
+Run (pytest is not installed ambiently; uv fetches it):
+    uv run --with pytest test_duplicate_check.py
+"""
+
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+import duplicate_check as dc  # noqa: E402
+
+BLOCK = [
+    "alpha line one",
+    "bravo line two",
+    "charlie line three",
+    "delta line four",
+    "echo line five",
+    "foxtrot line six",
+    "golf line seven",
+    "hotel line eight",
+]
+
+
+def render(lines):
+    return "\n".join(lines) + "\n"
+
+
+def locs(candidate):
+    return [(loc.path, loc.start_line, loc.end_line) for loc in candidate.locations]
+
+
+def test_normalizer_drops_blank_and_short_lines_with_provenance():
+    raw = ["  alpha one  ", "", "   ", "ab", "x", "bravo two", "cd"]
+    assert dc.normalize_lines(raw) == [("alpha one", 1), ("bravo two", 6)]
+
+
+def test_normalization_fingerprints_are_stable_across_processes():
+    code = ("import duplicate_check as dc;"
+            " print(dc.window_fingerprint([dc.line_hash('alpha one'), dc.line_hash('bravo two')], 0))")
+    runs = []
+    for seed in ("1", "424242"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        out = subprocess.run(
+            [sys.executable, "-c", code], cwd=os.path.dirname(__file__),
+            env=env, capture_output=True, text=True, check=True,
+        )
+        runs.append(out.stdout.strip())
+    assert runs[0] == runs[1]
+    assert runs[0] != ""
+
+
+# claim: issue-125-DATA-1/DATA-1/test_normalization_keeps_match_whole_across_formatting_noise
+# claim text: two occurrences of a block that differ only in formatting noise
+#   (trailing whitespace, blank lines, lines shorter than 4 characters) are one
+#   candidate covering the whole matching region, reported at original line numbers
+# scenario: Scenario: Normalization keeps a match whole across formatting noise
+#   Given two occurrences of a block that differ only in trailing whitespace
+#   And one occurrence interleaves blank lines and 2-character lines
+#   When the maintainer runs the checker
+#   Then one candidate covers the whole matching region
+def test_normalization_keeps_match_whole_across_formatting_noise():
+    clean = render(BLOCK)
+    noisy = render([
+        "  alpha line one   ",
+        "",
+        "xy",
+        "bravo line two",
+        "   ",
+        "charlie line three ",
+        "delta line four",
+        "q",
+        "echo line five",
+        "",
+        " foxtrot line six",
+        "zz",
+        "  golf line seven  ",
+        "hotel line eight",
+    ])
+    candidates = dc.find_candidates([("clean.txt", clean), ("noisy.txt", noisy)])
+    assert len(candidates) == 1
+    (candidate,) = candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert locs(candidate) == [("clean.txt", 1, 8), ("noisy.txt", 1, 14)]
+
+
+# claim: issue-125-BR-1/BVR-1/test_threshold_six_normalized_lines_report_a_candidate
+# claim text: a block of 6 consecutive normalized lines occurring at two distinct
+#   locations is reported as a candidate naming both locations with line ranges
+# scenario: Scenario Outline: Threshold boundary at 6 normalized lines
+#   Given a block of 6 consecutive normalized lines occurs at two distinct locations
+#   When the maintainer runs the checker
+#   Then a candidate is reported
+def test_threshold_six_normalized_lines_report_a_candidate():
+    six = render(BLOCK[:6])
+    candidates = dc.find_candidates([("a.txt", six), ("b.txt", six)])
+    assert len(candidates) == 1
+    (candidate,) = candidates
+    assert candidate.lines == tuple(BLOCK[:6])
+    assert locs(candidate) == [("a.txt", 1, 6), ("b.txt", 1, 6)]
+
+
+# claim: issue-125-BR-1/BVR-1/test_threshold_five_normalized_lines_report_no_candidate
+# claim text: a block of 5 consecutive normalized lines occurring at two distinct
+#   locations is below the candidate threshold and produces no candidate
+# scenario: Scenario: Threshold boundary below 6 normalized lines
+#   Given a block of 5 consecutive normalized lines occurs at two distinct locations
+#   When the maintainer runs the checker
+#   Then no candidate is reported
+def test_threshold_five_normalized_lines_report_no_candidate():
+    five = render(BLOCK[:5])
+    assert dc.find_candidates([("a.txt", five), ("b.txt", five)]) == []
+
+
+# claim: issue-125-BR-2/BVR-2/test_overlap_self_overlapping_copy_is_not_a_candidate
+# claim text: a block overlapping a copy of itself within one location is never
+#   a candidate against its own location
+# scenario: Scenario: A block is never a candidate against its own location
+#   Given one added region where a block overlaps a copy of itself
+#   When the maintainer runs the checker
+#   Then no candidate is reported for the overlapping part
+def test_overlap_self_overlapping_copy_is_not_a_candidate():
+    text = render(["same repeated line"] * 7)
+    assert dc.find_candidates([("a.txt", text)]) == []
+
+
+def write_file(tmp_path, name, lines):
+    path = tmp_path / name
+    path.write_text(render(lines), encoding="utf-8")
+    return str(path)
+
+
+# claim: issue-125-SC-3/2/test_file_set_names_both_locations_for_a_shared_block
+# claim text: two named files sharing a 6-normalized-line block scanned in
+#   file-set mode yield one candidate naming both file locations with line ranges
+# scenario: Scenario: Candidate reported for a pair in file-set mode
+#   Given two named files sharing a 6-normalized-line block
+#   When the maintainer runs the checker with --files file1 file2
+#   Then a candidate is reported naming both file locations and line ranges
+def test_file_set_names_both_locations_for_a_shared_block(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    # R1.F8: byte-identical files are now an identical-files warning, so the
+    # shared-block pair fixture carries a trailing marker line to stay distinct.
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
+    report = dc.scan_files([a, b])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert locs(candidate) == [(a, 1, 8), (b, 1, 8)]
+
+
+# claim: issue-125-SC-3/2/test_file_set_disjoint_copies_within_one_file_are_a_pair
+# claim text: file-set mode counts two disjoint copies of a block within one
+#   named file as a pair naming both locations (assumption A-1), while a copy
+#   overlapping its own location stays excluded by the core
+# scenario: Scenario: Disjoint copies within one named file are a pair
+#   Given one named file containing two disjoint copies of a 6-normalized-line block
+#   When the maintainer runs the checker with --files on that file
+#   Then one candidate is reported naming both locations with line ranges
+def test_file_set_disjoint_copies_within_one_file_are_a_pair(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK + ["# separator line"] + BLOCK)
+    report = dc.scan_files([a])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert locs(candidate) == [(a, 1, 8), (a, 10, 17)]
+
+
+# claim: issue-125-SC-4/3/test_report_shows_locations_preview_and_closing_summary
+# claim text: the report lists every location as path plus line range, a
+#   preview of the shared block's first lines only, and ends with a closing
+#   summary of the candidate count
+# scenario: Scenario: Report shows locations, preview and closing summary
+#   Given a scan that finds candidates
+#   When the maintainer runs the checker
+#   Then each candidate block carries every location as path with line range
+#   And a preview of the shared block first lines
+#   And the report ends with a closing summary of the candidate count
+def test_report_shows_locations_preview_and_closing_summary(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
+    assert dc.render_report(dc.scan_files([a, b])) == "\n".join([
+        f"{a}:1-8",
+        f"{b}:1-8",
+        "  alpha line one",
+        "  bravo line two",
+        "  charlie line three",
+        "",
+        "1 duplicated block found",
+    ])
+
+
+# claim: issue-125-EXT-1/E1/test_skip_missing_or_undecodable_file_is_noted
+# claim text: a missing or non-UTF-8 file is skipped and the skip is noted while
+#   the scan still completes over the remaining files — in file-set mode for
+#   named files, and in diff mode for base-tree blobs failing strict UTF-8
+#   decoding, which are treated as binary (assumption A-2)
+# scenario: Scenario: Missing or undecodable file is skipped and noted
+#   Given a named file that is missing or not decodable as text
+#   When the maintainer runs the checker with --files
+#   Then the file is skipped
+#   And the summary notes the skip
+def test_skip_missing_or_undecodable_file_is_noted(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
+    missing = str(tmp_path / "missing.txt")
+    binary = tmp_path / "binary.dat"
+    binary.write_bytes(b"\xff\xfe\x00 not utf-8 \xfa")
+    report = dc.scan_files([a, missing, str(binary), b])
+    assert len(report.candidates) == 1
+    assert [(s.path, s.reason) for s in report.skipped] == [
+        (missing, "not found"),
+        (str(binary), "not decodable as text"),
+    ]
+    assert dc.render_report(report).endswith(
+        f"1 duplicated block found; skipped: "
+        f"{missing} (not found), {binary} (not decodable as text)"
+    )
+
+
+# claim: issue-125-EXT-2/E2/test_clean_file_set_reports_no_duplicated_blocks_found
+# claim text: a file set with no repeated 6-normalized-line block renders the
+#   message "no duplicated blocks found" and the scan completes
+# scenario: Scenario: Clean scan reports "no duplicated blocks found"
+#   Given a diff or file set with no repeated block of 6 normalized lines
+#   When the maintainer runs the checker
+#   Then the report says "no duplicated blocks found"
+#   And the run exits 0
+def test_clean_file_set_reports_no_duplicated_blocks_found(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK[:6])
+    b = write_file(tmp_path, "b.txt", BLOCK[2:8])
+    proc = run_cli(["--files", a, b], tmp_path)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "no duplicated blocks found"
+
+
+# Regression pins for review R1.F8: identical file-set inputs deduplicate on
+# content hash and identical files get a separate warning instead of a
+# one-location pseudo-candidate.
+# claim: issue-125-EXT-5/E1/test_identical_paths_passed_twice_warn_instead_of_candidate
+# claim text: the same path passed twice in the file set is noted as identical
+#   rather than paired -- duplicate input dedupes to an identical-files warning
+#   (review R1.F8)
+# scenario: Scenario: the same path passed twice is warned instead of paired
+#   Given one file whose path is passed twice in the file set
+#   When the maintainer runs the checker with --files file file
+#   Then the duplicate input is noted as identical
+#   And no candidate pair is reported
+def test_identical_paths_passed_twice_warn_instead_of_candidate(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    report = dc.scan_files([a, a])
+    assert report.candidates == ()
+    assert report.identical == ((a, a),)
+    assert dc.render_report(report) == (
+        f"identical files: {a}, {a}\n\nno duplicated blocks found; "
+        "identical files noted"
+    )
+
+
+# claim: issue-125-EXT-5/E1/test_byte_identical_files_warn_instead_of_candidates
+# claim text: byte-identical inputs within a scanned file set are warned as
+#   identical and never paired; the clean-scan summary carries the corrected
+#   line "no duplicated blocks found; identical files noted" (review R2.F3)
+# scenario: Scenario: byte-identical files are warned instead of paired
+#   Given two byte-identical files in the scanned file set
+#   When the maintainer runs the checker with --files file1 file2
+#   Then the files are noted as identical
+#   And no candidate pair is reported
+#   And the summary reads "no duplicated blocks found; identical files noted"
+def test_byte_identical_files_warn_instead_of_candidates(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK)
+    report = dc.scan_files([a, b])
+    assert report.candidates == ()
+    assert report.identical == ((a, b),)
+    assert dc.render_report(report).endswith(
+        "no duplicated blocks found; identical files noted"
+    )
+
+
+# claim: issue-125-EXT-1/E3/test_duplicate_skip_notes_fold_into_one
+# claim text: a skip input repeated in the file set notes its skip once --
+#   duplicate skip notes fold into one note in the closing summary (review R2.F3)
+# scenario: Scenario: repeated skip notes fold into one
+#   Given a missing path passed twice in the file set
+#   When the maintainer runs the checker with --files missing missing
+#   Then the summary notes the skip once
+def test_duplicate_skip_notes_fold_into_one(tmp_path):
+    missing = str(tmp_path / "missing.txt")
+    proc = run_cli(["--files", missing, missing], tmp_path)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == (
+        f"no duplicated blocks found; skipped: {missing} (not found)"
+    )
+
+
+# claim: issue-125-EXT-6/E1/test_identical_dedupe_keeps_unique_file_candidates
+# claim text: content-hash dedup collapses identical inputs while pairs shared
+#   by unique files are still reported (review R1.F8)
+# scenario: Scenario: identical inputs collapse while unique pairs survive
+#   Given a file set where two inputs are byte-identical and a third file shares a block with one of them
+#   When the maintainer runs the checker with --files
+#   Then the identical inputs are noted once
+#   And the candidate for the third file's shared block is still reported
+def test_identical_dedupe_keeps_unique_file_candidates(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    other = ["xray unique one", "yankee unique two", "zulu unique three",
+             "alpha unique four", "bravo unique five", "charlie unique six",
+             "delta unique seven", "echo unique eight"]
+    unique = write_file(tmp_path, "u.txt", other + ["# separator line"] + other)
+    report = dc.scan_files([a, unique, a])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert locs(candidate) == [(unique, 1, 8), (unique, 10, 17)]
+    assert report.identical == ((a, a),)
+
+
+def run_git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def commit_all(repo, message):
+    run_git(repo, "add", "-A")
+    subprocess.run(
+        ["git", "-C", str(repo),
+         "-c", "user.name=test", "-c", "user.email=test@example.com",
+         "commit", "-q", "-m", message],
+        check=True, capture_output=True,
+    )
+
+
+def make_repo(tmp_path, base_files):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run_git(repo, "init", "-q")
+    for rel, lines in base_files.items():
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(lines, bytes):
+            target.write_bytes(lines)
+        else:
+            target.write_text(render(lines), encoding="utf-8")
+    commit_all(repo, "base")
+    return repo
+
+
+def tagged(candidate):
+    return [
+        (loc.path, loc.start_line, loc.end_line, loc.label)
+        for loc in candidate.locations
+    ]
+
+
+# claim: issue-125-SC-1/2/test_diff_names_head_side_and_base_side_for_a_copied_block
+# claim text: a block copied from the base tree into the head of a change is one
+#   candidate naming the head-side path and line range and the base-side path
+#   and line range (labelled " (base)"), with a preview of the shared block and
+#   a run that completes
+# scenario: Scenario: Candidate reported for a block copied from the base tree
+#   Given a base tree containing a 6-normalized-line block in one file
+#   And a head whose diff adds a copy of that block in another file
+#   When the maintainer runs the checker with --diff base head
+#   Then a candidate is reported naming the head-side path and line range
+#   And the base-side location path and line range
+#   And a preview of the shared block
+def test_diff_names_head_side_and_base_side_for_a_copied_block(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "head_new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("base_lib.py", 2, 9, " (base)"),
+        ("head_new.py", 1, 8, ""),
+    ]
+    rendered = dc.render_report(report)
+    assert "head_new.py:1-8" in rendered
+    assert "base_lib.py:2-9 (base)" in rendered
+    assert "  alpha line one" in rendered
+    assert rendered.endswith("1 duplicated block found")
+
+
+# claim: issue-125-SC-1/2/test_diff_below_threshold_copy_is_no_candidate
+# claim text: a head-side copy shrunk below 6 normalized lines is below the
+#   candidate threshold even though the base tree still holds the block: no
+#   candidate is reported
+# scenario: Scenario: Below-threshold copy from the base tree is no candidate
+#   Given a base tree containing a 6-normalized-line block in one file
+#   And a head whose diff adds a shrunk 5-line copy of that block
+#   When the maintainer runs the checker with --diff base head
+#   Then no candidate is reported
+def test_diff_below_threshold_copy_is_no_candidate(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    shrunk = BLOCK[:5] + ["xray filler one", "yankee filler two", "zulu filler three"]
+    (repo / "head_new.py").write_text(render(shrunk), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert report.candidates == ()
+
+
+# claim: issue-125-SC-1/2/test_diff_matches_at_several_base_sites_group_into_one_candidate
+# claim text: when the added block exists at several base-side sites the report
+#   is one candidate for the block listing the head-side range and every
+#   base-side match location (grouped reporting), not one block per pair
+# scenario: Scenario: Block copied from the base tree at several sites
+#   Given a base tree containing a 6-normalized-line block in two different files
+#   And a head whose diff adds a copy of that block in another file
+#   When the maintainer runs the checker with --diff base head
+#   Then one candidate is reported listing the head-side location and every base-side location
+#   And a preview of the shared block
+def test_diff_matches_at_several_base_sites_group_into_one_candidate(tmp_path):
+    repo = make_repo(tmp_path, {
+        "lib_a.py": ["# a header"] + BLOCK,
+        "lib_b.py": ["# b header"] + BLOCK,
+    })
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("lib_a.py", 2, 9, " (base)"),
+        ("lib_b.py", 2, 9, " (base)"),
+        ("new.py", 1, 8, ""),
+    ]
+
+
+# claim: issue-125-SC-1/2/test_diff_head_defaults_to_the_working_tree
+# claim text: with no explicit head, --diff base compares the base tree against
+#   the working tree (assumption A-3) and reports the same candidate naming
+#   both sides
+# scenario: Scenario: Candidate reported for an uncommitted working-tree copy
+#   Given a base tree containing a 6-normalized-line block in one file
+#   And a working-tree change adding a copy of that block (staged, uncommitted)
+#   When the maintainer runs the checker with --diff base and no head
+#   Then a candidate is reported naming the base-side location labelled " (base)"
+#   And the working-tree side location and line range
+def test_diff_head_defaults_to_the_working_tree(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "copied.py").write_text(render(BLOCK), encoding="utf-8")
+    run_git(repo, "add", "-A")  # the uncommitted change under review
+    report = dc.scan_diff(base, repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert tagged(candidate) == [
+        ("base_lib.py", 2, 9, " (base)"),
+        ("copied.py", 1, 8, ""),
+    ]
+
+
+# claim: issue-125-SC-2/2/test_diff_copy_paste_within_one_diff_reports_both_added_locations
+# claim text: two hunks of one diff adding the same 6-normalized-line block are
+#   one candidate naming both added locations with their head-side line ranges
+# scenario: Scenario: Candidate reported for copy-paste inside one diff
+#   Given a diff whose two hunks add the same 6-normalized-line block
+#   When the maintainer runs the checker with --diff base head
+#   Then one candidate is reported naming both added locations
+def test_diff_copy_paste_within_one_diff_reports_both_added_locations(tmp_path):
+    filler_a = ["alpha fill %02d" % i for i in range(8)]
+    filler_b = ["bravo fill %02d" % i for i in range(8)]
+    base_file = filler_a + ["# divider line"] + filler_b
+    head_file = (
+        filler_a[:4] + BLOCK + filler_a[4:]
+        + ["# divider line"]
+        + filler_b[:4] + BLOCK + filler_b[4:]
+    )
+    repo = make_repo(tmp_path, {"work.py": base_file})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "work.py").write_text(render(head_file), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("work.py", 5, 12, ""),
+        ("work.py", 22, 29, ""),
+    ]
+
+
+# claim: issue-125-EXT-1/E2/test_diff_binary_base_file_is_skipped_and_noted
+# claim text: a base-tree blob that is not decodable as UTF-8 is treated as
+#   binary: skipped and noted in the report, while the scan still completes and
+#   reports candidates over the remaining files (assumption A-2)
+# scenario: Scenario: Binary base blob is skipped and noted
+#   Given a base tree holding a binary blob next to a text file with a 6-normalized-line block
+#   And a head whose diff adds a copy of the block
+#   When the maintainer runs the checker with --diff base head
+#   Then the blob is skipped and noted
+#   And the candidate for the copied block is still reported
+def test_diff_binary_base_file_is_skipped_and_noted(tmp_path):
+    repo = make_repo(tmp_path, {
+        "lib.py": ["# lib header"] + BLOCK,
+        "pic.dat": b"\xff\xfe\x00 not utf-8 \xfa",
+    })
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    assert [(s.path, s.reason) for s in report.skipped] == [
+        ("pic.dat", "not decodable as text"),
+    ]
+
+
+# --- CLI surface and exit-code contract (issue #125) -----------------------
+
+
+def run_cli(args, cwd):
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "duplicate_check.py")
+    return subprocess.run(
+        [sys.executable, script, *args],
+        capture_output=True, text=True, cwd=str(cwd),
+    )
+
+
+# claim: issue-125-SC-5/4/test_exit_zero_when_scan_finds_candidates
+# claim text: a completed scan that finds at least one candidate exits 0 --
+#   findings never change the exit code of a completed scan
+# scenario: Scenario: Completed scan exits 0 regardless of findings
+#   Given a scan that finds at least one candidate
+#   When the maintainer runs the checker
+#   Then the run exits 0
+def test_exit_zero_when_scan_finds_candidates(tmp_path):
+    a = write_file(tmp_path, "a.txt", BLOCK)
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
+    proc = run_cli(["--files", a, b], tmp_path)
+    assert proc.returncode == 0
+    assert "1 duplicated block found" in proc.stdout
+
+
+def test_exit_zero_for_diff_mode_scan(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "head_new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    proc = run_cli(["--diff", base, "HEAD"], repo)
+    assert proc.returncode == 0
+    assert "1 duplicated block found" in proc.stdout
+
+
+# claim: issue-125-EXT-3/E3/test_error_bad_revision_is_reported_and_exits_nonzero
+# claim text: --diff against a base revision that does not exist reports the
+#   internal error and the run exits nonzero
+# scenario: Scenario: Internal error is reported and the run exits nonzero
+#   Given a base revision that does not exist
+#   When the maintainer runs the checker with --diff that revision
+#   Then the internal error is reported
+#   And the run exits nonzero
+# Regression pins for review R1.F4: a run of identical lines collapses to one
+# region — bounded candidates and locations, no O(n^2) window pairing.
+# claim: issue-125-EXT-7/E1/test_repeated_identical_run_collapses_to_one_region
+# claim text: a run of identical lines reports as one bounded region rather
+#   than one candidate per alignment (review R1.F4)
+# scenario: Scenario: a run of identical lines collapses to one representative region
+#   Given a scanned file made of many identical lines
+#   When the maintainer runs the checker
+#   Then the repeated run is reported as one region, not one candidate per alignment
+def test_repeated_identical_run_collapses_to_one_region(tmp_path):
+    run = ["same repeated line"] * 500
+    a = write_file(tmp_path, "a.txt", run)
+    b = write_file(tmp_path, "b.txt", run + ["# b marker line"])
+    report = dc.scan_files([a, b])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(run)
+    assert locs(candidate) == [(a, 1, 500), (b, 1, 500)]
+
+
+# claim: issue-125-EXT-7/E1/test_repeated_identical_run_within_one_file_stays_clean
+# claim text: a repeated identical run within one file yields no candidate --
+#   intra-file repetitions are never paired (review R1.F4)
+# scenario: Scenario: a repeated identical run within one file is not a candidate
+#   Given one scanned file whose lines contain a run of identical lines
+#   When the maintainer runs the checker with --files file
+#   Then no candidate is reported
+def test_repeated_identical_run_within_one_file_stays_clean(tmp_path):
+    run = ["same repeated line"] * 500
+    a = write_file(tmp_path, "a.txt", run)
+    assert dc.find_candidates([("a.txt", render(run))]) == []
+
+
+# claim: issue-125-SC-5/4/test_clean_diff_scan_exits_zero
+# claim text: a completed diff scan with no candidates on either side exits 0 --
+#   the clean side of "findings never change the exit code of a completed scan"
+# scenario: Scenario: Completed clean scan exits 0
+#   Given a diff whose added lines repeat no 6-normalized-line block
+#   And the base tree holds no copy of them
+#   When the maintainer runs the checker with --diff base head
+#   Then the report says "no duplicated blocks found"
+#   And the run exits 0
+def test_clean_diff_scan_exits_zero(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": BLOCK})
+    base = run_git(repo, "rev-parse", "HEAD")
+    unique = ["xray unique one", "yankee unique two", "zulu unique three",
+              "alpha unique four", "bravo unique five", "charlie unique six",
+              "delta unique seven", "echo unique eight"]
+    (repo / "new.py").write_text(render(unique), encoding="utf-8")
+    commit_all(repo, "head")
+    proc = run_cli(["--diff", base, "HEAD"], repo)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "no duplicated blocks found"
+
+
+def test_error_bad_revision_is_reported_and_exits_nonzero(tmp_path):
+    repo = make_repo(tmp_path, {"a.txt": ["# library"]})
+    proc = run_cli(["--diff", "no-such-revision"], repo)
+    assert proc.returncode != 0
+    assert proc.stderr.strip()
+
+
+# claim: issue-125-EXT-4/E1/test_error_usage_error_exits_nonzero
+# claim text: a usage error (no scan mode given) exits nonzero via argparse --
+#   the complement of the completed-scan exit-0 contract
+# scenario: Scenario: Usage error exits nonzero
+#   Given the checker is invoked without a scan mode
+#   When the maintainer runs the checker
+#   Then argparse reports the usage error
+#   And the run exits nonzero
+def test_error_usage_error_exits_nonzero(tmp_path):
+    proc = run_cli([], tmp_path)
+    assert proc.returncode != 0
+    assert proc.stderr.strip()
+
+
+# claim: issue-125-EXT-8/E1/test_non_utf8_path_in_file_set_mode_renders_and_exits_zero
+# claim text: a non-UTF-8 path in the file set renders with surrogate escapes
+#   and the completed scan exits 0 (review R1.F2)
+# scenario: Scenario: a non-UTF-8 path renders with surrogate escapes and the run exits 0
+#   Given a scanned path whose name is not valid UTF-8
+#   When the maintainer runs the checker
+#   Then the path is rendered with surrogate escapes instead of failing
+#   And the run exits 0
+def test_non_utf8_path_in_file_set_mode_renders_and_exits_zero(tmp_path):
+    weird = tmp_path / os.fsdecode(b"caf\xe9_dup.txt")
+    weird.write_text(render(BLOCK), encoding="utf-8")
+    b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
+    proc = run_cli(["--files", str(weird), b], tmp_path)
+    assert proc.returncode == 0
+    assert "\\udce9" in proc.stdout
+    assert "1 duplicated block found" in proc.stdout
+
+
+# claim: issue-125-EXT-8/E1/test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero
+# claim text: a non-UTF-8 base path named in diff mode renders with surrogate
+#   escapes and the completed scan exits 0 (review R1.F2)
+# scenario: Scenario: a non-UTF-8 path renders with surrogate escapes and the run exits 0
+#   Given a scanned path whose name is not valid UTF-8
+#   When the maintainer runs the checker
+#   Then the path is rendered with surrogate escapes instead of failing
+#   And the run exits 0
+def test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero(tmp_path):
+    repo = make_repo(tmp_path, {
+        "lib.py": ["# lib header"] + BLOCK,
+        os.fsdecode(b"pic_\xe9.dat"): b"\xff\xfe\x00 not utf-8 \xfa",
+    })
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "new.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    proc = run_cli(["--diff", base, "HEAD"], repo)
+    assert proc.returncode == 0
+    assert "\\udce9" in proc.stdout
+    assert "1 duplicated block found" in proc.stdout
+
+
+ROW = ["alpha row line", "bravo row line", "charlie row line"]
+
+
+# claim: issue-125-EXT-7/E2/test_repeated_row_run_collapses_to_one_region_per_phase
+# claim text: a repeated multi-line row region contributes one representative
+#   window per phase class (offset mod the row length), KMP-style period detection
+# scenario: Scenario: a repeated multi-line row collapses to one representative window per phase class
+#   Given a scanned file made of one repeated multi-line row
+#   When the maintainer runs the checker
+#   Then the repeated region yields at most one representative window per phase class (start mod row length)
+#   And doubling the number of rows leaves the reported candidate count unchanged
+def test_repeated_row_run_collapses_to_one_region_per_phase(tmp_path):
+    texts = ROW * 4  # 12 lines, minimal period 3
+    starts = dc._canonical_window_starts(texts)
+    assert starts == [0, 1, 2]  # one representative per phase class (mod 3)
+
+
+# claim: issue-125-EXT-7/E2/test_repeated_row_run_doubled_collapses_to_one_region_per_phase
+# claim text: doubling a repeated region's length leaves both the phase-class
+#   representatives and the reported candidate count unchanged
+# scenario: Scenario: a repeated multi-line row collapses to one representative window per phase class
+#   Given a scanned file made of one repeated multi-line row
+#   When the maintainer runs the checker
+#   Then the repeated region yields at most one representative window per phase class (start mod row length)
+#   And doubling the number of rows leaves the reported candidate count unchanged
+def test_repeated_row_run_doubled_collapses_to_one_region_per_phase(tmp_path):
+    def candidates_for(root, reps):
+        root.mkdir()
+        texts = ROW * reps
+        a = write_file(root, "a.txt", texts)
+        b = write_file(root, "b.txt", texts + ["# b marker line"])
+        return dc.scan_files([a, b]).candidates
+
+    doubled = candidates_for(tmp_path / "doubled", 8)
+    small = candidates_for(tmp_path / "small", 4)
+    assert dc._canonical_window_starts(ROW * 8) == [0, 1, 2]
+    assert len(small) == len(doubled) == 1
+
+
+# claim: issue-125-EXT-7/E2/test_repeated_row_run_external_duplicate_stays_reported
+# claim text: an external duplicate aligned to a kept phase still yields a
+#   candidate naming both locations after the periodic collapse
+# scenario: Scenario: an external duplicate aligned to a kept phase is still reported
+#   Given a file made of one repeated multi-line row and a second file sharing one row of it
+#   When the maintainer runs the checker with --files
+#   Then a candidate naming both locations is reported
+def test_repeated_row_run_external_duplicate_stays_reported(tmp_path):
+    a = write_file(tmp_path, "a.txt", ROW * 4)  # 12 lines, period 3
+    b = write_file(tmp_path, "b.txt", ROW * 2 + ["# b marker line"])
+    report = dc.scan_files([a, b])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(ROW * 2)
+    assert [loc.path for loc in candidate.locations] == [a, b]
+
+
+if __name__ == "__main__":
+    import pytest
+
+    raise SystemExit(pytest.main([__file__, "-q"]))

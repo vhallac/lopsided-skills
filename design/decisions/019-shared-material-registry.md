@@ -1,6 +1,6 @@
 # 019 — Shared material between skills is registered and drift-guarded
 
-**Status:** accepted
+**Status:** accepted (amended 2026-12-20)
 
 ## Context
 
@@ -31,6 +31,10 @@ names every such item and its disposition.
   registry lives outside `skills/`: it
   has exactly one consumer, the drift test; no skill loads anything from
   it, so installed skill copies behave identically.
+  Amendment (issue #125, 2026-12-20): single-carrier edge call — no
+  registry entry is owed while `duplicate_check.py` has one carrier
+  (`review-change`); a second consumer triggers a registry entry, and a
+  carrier outside `skills/` requires a new decision rather than an entry.
 - **A drift test enforces it.** `python3 tests/test_shared_material.py`
   checks completeness (every named carrier exists and carries the item)
   and identity (bytes equal for file entries; verbatim heading bodies for
