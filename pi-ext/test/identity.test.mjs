@@ -222,15 +222,9 @@ test("RC-4/RC-4: agent_rebind delivers pending replies to the replacement sessio
   const { mailboxDir, requestId } = await replacedPaneSetup();
 
   // Replacement session starts (records the replacement, binds sess-2).
-  // Await the fire-and-forget session_start probe (issue#102), then stop the
-  // extension's poll timer (issue#135): otherwise a timer probe can consume
-  // the rebound replies (marking them delivered) before the explicit
-  // probeDeliveries read below, nondeterministically emptying the assertion.
   const pi = fakePi();
-  const ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
+  agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
   await pi.handlers.session_start({}, {});
-  await ext?.lastProbe;
-  ext?.onSessionShutdown?.();
 
   // The operator (or the replacement session) calls agent_rebind explicitly.
   const tool = pi.registered.find((t) => t.name === "agent_rebind");
@@ -324,14 +318,10 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   // and gets a reply; then S3 takes over again. Each session_start fires a
   // background delivery probe; await it (issue#102) so the explicit
   // probeDeliveries calls below never race the fire-and-forget probe.
-  // Each extension's poll timer is stopped right after its awaited probe
-  // (issue#135): a live timer would race the rebind → explicit-probe window
-  // below under load, consuming the rebound replies first.
   let pi = fakePi();
   let ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
-  ext?.onSessionShutdown?.();
   const { requestId: r2 } = await dispatchRequest({
     mailboxDir, worker: "worker-b", instruction: "second", requesterIdentity: "sess-2",
   });
@@ -343,7 +333,6 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-3" });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
-  ext?.onSessionShutdown?.();
 
   // Before the rebind, neither era's reply is deliverable to sess-3.
   let probe = await probeDeliveries({ mailboxDir, requesterIdentity: "sess-3" });
