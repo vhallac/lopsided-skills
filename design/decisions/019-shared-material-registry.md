@@ -22,7 +22,7 @@ names every such item and its disposition.
   duplicated into each carrier; carriers never cross-reference each other's
   copies. A dedicated shared *reference* skill (a skill whose only purpose
   is to hold common text) is declined: it would make every consumer depend
-  on a third skill and violate the very self-containment 017 protects.
+  on a third skill and violate the very self-containment 018 protects.
   Light references to other skills remain allowed (AGENTS.md).
 - **An external registry names the shared material.**
   `tests/shared-material.json` lists each shared item with an id, kind,
@@ -56,7 +56,7 @@ continuation of this decision, not a supersede.
   and pointers stay inside ordinary instruction files), 010 (claim-record
   location — `scripts/test_rounds.py` is deliberately unregistered because
   its claim block is scoped per skill and committed claim ids are stable),
-  017 (extended as above).
+  018 (extended as above).
 
 ## Consequences
 
