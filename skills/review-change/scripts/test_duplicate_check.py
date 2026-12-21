@@ -138,7 +138,6 @@ def write_file(tmp_path, name, lines):
 #   Given two named files sharing a 6-normalized-line block
 #   When the maintainer runs the checker with --files file1 file2
 #   Then a candidate is reported naming both file locations and line ranges
-#   And the run exits 0
 def test_file_set_names_both_locations_for_a_shared_block(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
     # R1.F8: byte-identical files are now an identical-files warning, so the
@@ -202,7 +201,6 @@ def test_report_shows_locations_preview_and_closing_summary(tmp_path):
 #   When the maintainer runs the checker with --files
 #   Then the file is skipped
 #   And the summary notes the skip
-#   And the scan completes with exit 0
 def test_skip_missing_or_undecodable_file_is_noted(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
     b = write_file(tmp_path, "b.txt", BLOCK + ["# b marker line"])
@@ -352,7 +350,6 @@ def tagged(candidate):
 #   Then a candidate is reported naming the head-side path and line range
 #   And the base-side location path and line range
 #   And a preview of the shared block
-#   And the run exits 0
 def test_diff_names_head_side_and_base_side_for_a_copied_block(tmp_path):
     repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
     base = run_git(repo, "rev-parse", "HEAD")
@@ -402,7 +399,6 @@ def test_diff_below_threshold_copy_is_no_candidate(tmp_path):
 #   When the maintainer runs the checker with --diff base head
 #   Then one candidate is reported listing the head-side location and every base-side location
 #   And a preview of the shared block
-#   And the run exits 0
 def test_diff_matches_at_several_base_sites_group_into_one_candidate(tmp_path):
     repo = make_repo(tmp_path, {
         "lib_a.py": ["# a header"] + BLOCK,
@@ -432,7 +428,6 @@ def test_diff_matches_at_several_base_sites_group_into_one_candidate(tmp_path):
 #   When the maintainer runs the checker with --diff base and no head
 #   Then a candidate is reported naming the base-side location labelled " (base)"
 #   And the working-tree side location and line range
-#   And the run exits 0
 def test_diff_head_defaults_to_the_working_tree(tmp_path):
     repo = make_repo(tmp_path, {"base_lib.py": ["# base library"] + BLOCK + ["# end"]})
     base = run_git(repo, "rev-parse", "HEAD")
