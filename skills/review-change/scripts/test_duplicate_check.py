@@ -238,6 +238,15 @@ def test_clean_file_set_reports_no_duplicated_blocks_found(tmp_path):
 # Regression pins for review R1.F8: identical file-set inputs deduplicate on
 # content hash and identical files get a separate warning instead of a
 # one-location pseudo-candidate.
+# claim: issue-125-EXT-5/E1/test_identical_paths_passed_twice_warn_instead_of_candidate
+# claim text: the same path passed twice in the file set is noted as identical
+#   rather than paired -- duplicate input dedupes to an identical-files warning
+#   (review R1.F8)
+# scenario: Scenario: the same path passed twice is warned instead of paired
+#   Given one file whose path is passed twice in the file set
+#   When the maintainer runs the checker with --files file file
+#   Then the duplicate input is noted as identical
+#   And no candidate pair is reported
 def test_identical_paths_passed_twice_warn_instead_of_candidate(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
     report = dc.scan_files([a, a])
@@ -286,6 +295,14 @@ def test_duplicate_skip_notes_fold_into_one(tmp_path):
     )
 
 
+# claim: issue-125-EXT-6/E1/test_identical_dedupe_keeps_unique_file_candidates
+# claim text: content-hash dedup collapses identical inputs while pairs shared
+#   by unique files are still reported (review R1.F8)
+# scenario: Scenario: identical inputs collapse while unique pairs survive
+#   Given a file set where two inputs are byte-identical and a third file shares a block with one of them
+#   When the maintainer runs the checker with --files
+#   Then the identical inputs are noted once
+#   And the candidate for the third file's shared block is still reported
 def test_identical_dedupe_keeps_unique_file_candidates(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
     other = ["xray unique one", "yankee unique two", "zulu unique three",
@@ -544,6 +561,13 @@ def test_exit_zero_for_diff_mode_scan(tmp_path):
 #   And the run exits nonzero
 # Regression pins for review R1.F4: a run of identical lines collapses to one
 # region — bounded candidates and locations, no O(n^2) window pairing.
+# claim: issue-125-EXT-7/E1/test_repeated_identical_run_collapses_to_one_region
+# claim text: a run of identical lines reports as one bounded region rather
+#   than one candidate per alignment (review R1.F4)
+# scenario: Scenario: a run of identical lines collapses to one representative region
+#   Given a scanned file made of many identical lines
+#   When the maintainer runs the checker
+#   Then the repeated run is reported as one region, not one candidate per alignment
 def test_repeated_identical_run_collapses_to_one_region(tmp_path):
     run = ["same repeated line"] * 500
     a = write_file(tmp_path, "a.txt", run)
@@ -555,6 +579,13 @@ def test_repeated_identical_run_collapses_to_one_region(tmp_path):
     assert locs(candidate) == [(a, 1, 500), (b, 1, 500)]
 
 
+# claim: issue-125-EXT-7/E1/test_repeated_identical_run_within_one_file_stays_clean
+# claim text: a repeated identical run within one file yields no candidate --
+#   intra-file repetitions are never paired (review R1.F4)
+# scenario: Scenario: a repeated identical run within one file is not a candidate
+#   Given one scanned file whose lines contain a run of identical lines
+#   When the maintainer runs the checker with --files file
+#   Then no candidate is reported
 def test_repeated_identical_run_within_one_file_stays_clean(tmp_path):
     run = ["same repeated line"] * 500
     a = write_file(tmp_path, "a.txt", run)
@@ -604,8 +635,14 @@ def test_error_usage_error_exits_nonzero(tmp_path):
     assert proc.stderr.strip()
 
 
-# Regression pins for review R1.F2: a non-UTF-8 path renders as backslash-replaced
-# text and the completed scan still exits 0 (no claim block — pins a review fix).
+# claim: issue-125-EXT-8/E1/test_non_utf8_path_in_file_set_mode_renders_and_exits_zero
+# claim text: a non-UTF-8 path in the file set renders with surrogate escapes
+#   and the completed scan exits 0 (review R1.F2)
+# scenario: Scenario: a non-UTF-8 path renders with surrogate escapes and the run exits 0
+#   Given a scanned path whose name is not valid UTF-8
+#   When the maintainer runs the checker
+#   Then the path is rendered with surrogate escapes instead of failing
+#   And the run exits 0
 def test_non_utf8_path_in_file_set_mode_renders_and_exits_zero(tmp_path):
     weird = tmp_path / os.fsdecode(b"caf\xe9_dup.txt")
     weird.write_text(render(BLOCK), encoding="utf-8")
@@ -616,6 +653,14 @@ def test_non_utf8_path_in_file_set_mode_renders_and_exits_zero(tmp_path):
     assert "1 duplicated block found" in proc.stdout
 
 
+# claim: issue-125-EXT-8/E1/test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero
+# claim text: a non-UTF-8 base path named in diff mode renders with surrogate
+#   escapes and the completed scan exits 0 (review R1.F2)
+# scenario: Scenario: a non-UTF-8 path renders with surrogate escapes and the run exits 0
+#   Given a scanned path whose name is not valid UTF-8
+#   When the maintainer runs the checker
+#   Then the path is rendered with surrogate escapes instead of failing
+#   And the run exits 0
 def test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero(tmp_path):
     repo = make_repo(tmp_path, {
         "lib.py": ["# lib header"] + BLOCK,
