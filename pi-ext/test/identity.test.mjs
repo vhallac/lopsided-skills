@@ -318,8 +318,15 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   // and gets a reply; then S3 takes over again. Each session_start fires a
   // background delivery probe; await it (issue#102) so the explicit
   // probeDeliveries calls below never race the fire-and-forget probe.
+  // The polling timer is disabled (probeMs: 0, issue#135): a live timer
+  // would consume settled replies under a resolved identity on its own
+  // 2s tick — racing both the rebound list (an S2-era timer can consume
+  // r2 before the rebind) and the final explicit probe (an S3-era timer
+  // can consume r1/r2 in the window after the rebind). Under load this
+  // made the assertions flaky; with the timer off, only the awaited
+  // session_start probes and the explicit probes below run.
   let pi = fakePi();
-  let ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
+  let ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2", probeMs: 0 });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
   const { requestId: r2 } = await dispatchRequest({
@@ -330,7 +337,7 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   });
 
   pi = fakePi();
-  ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-3" });
+  ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-3", probeMs: 0 });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
 
