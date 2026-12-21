@@ -7,6 +7,7 @@ Run (pytest is not installed ambiently; uv fetches it):
 import os
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 import duplicate_check as dc  # noqa: E402
@@ -165,6 +166,40 @@ def test_file_set_disjoint_copies_within_one_file_are_a_pair(tmp_path):
     (candidate,) = report.candidates
     assert candidate.lines == tuple(BLOCK)
     assert locs(candidate) == [(a, 1, 8), (a, 10, 17)]
+
+
+# claim: issue-125-PR3:R3.F1/PR3:R3.F1/test_adjacent_copies_within_one_file_are_paired
+# claim text: adjacent disjoint copies of a 6+-line block within one file are
+#   reported as one duplicated block naming both line ranges, with exit code 0
+#   and a non-clean summary
+# scenario: Scenario: Adjacent copies within one file are paired (R3.F1)
+#   Given a file whose normalized lines contain a 6+-line block twice, directly adjacent
+#   When the maintainer runs the checker with --files
+#   Then one duplicated block is reported naming both locations with line ranges
+#   And the exit code is 0 with a non-clean summary
+def test_adjacent_copies_within_one_file_are_paired(tmp_path):
+    path = write_file(tmp_path, "adjacent.txt", BLOCK + BLOCK)
+    proc = run_cli(["--files", path], tmp_path)
+    assert proc.returncode == 0
+    assert "adjacent.txt:1-8" in proc.stdout
+    assert "adjacent.txt:9-16" in proc.stdout
+    assert proc.stdout.strip().endswith("1 duplicated block found")
+
+
+# claim: issue-125-PR3:R3.F1/PR3:R3.F1/test_blank_line_separated_copies_within_one_file_are_paired
+# claim text: copies of a 6+-line block separated only by blank lines within
+#   one file are reported with both original line ranges
+# scenario: Scenario: Blank-line-separated copies within one file are paired (R3.F1)
+#   Given a file whose normalized lines contain a 6+-line block twice, separated only by blank lines
+#   When the maintainer runs the checker with --files
+#   Then one duplicated block is reported naming both locations with line ranges
+def test_blank_line_separated_copies_within_one_file_are_paired(tmp_path):
+    path = write_file(tmp_path, "blank-separated.txt", BLOCK + ["", "   "] + BLOCK)
+    proc = run_cli(["--files", path], tmp_path)
+    assert proc.returncode == 0
+    assert "blank-separated.txt:1-8" in proc.stdout
+    assert "blank-separated.txt:11-18" in proc.stdout
+    assert proc.stdout.strip().endswith("1 duplicated block found")
 
 
 # claim: issue-125-SC-4/3/test_report_shows_locations_preview_and_closing_summary
@@ -489,6 +524,53 @@ def test_diff_copy_paste_within_one_diff_reports_both_added_locations(tmp_path):
     ]
 
 
+# claim: issue-125-PR3:R3.F1/PR3:R3.F1/test_diff_copy_paste_added_twice_in_one_hunk_is_candidate
+# claim text: a 6+-line block added twice adjacently in one diff hunk is
+#   reported as a candidate naming both added locations
+# scenario: Scenario: Copy-paste added twice in one diff hunk is a candidate (R3.F1)
+#   Given a diff where one hunk adds a 6+-line block twice, adjacent
+#   When the maintainer runs the checker with --diff
+#   Then the added copy is reported as a candidate
+def test_diff_copy_paste_added_twice_in_one_hunk_is_candidate(tmp_path):
+    filler = [f"base filler {i:02d}" for i in range(12)]
+    repo = make_repo(tmp_path, {"work.py": filler})
+    base = run_git(repo, "rev-parse", "HEAD")
+    head = filler[:4] + BLOCK + BLOCK + filler[4:]
+    (repo / "work.py").write_text(render(head), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("work.py", 5, 12, ""),
+        ("work.py", 13, 20, ""),
+    ]
+
+
+# claim: issue-125-PR3:R3.F1/PR3:R3.F1/test_diff_base_locations_survive_adjacent_copies
+# claim text: when a base file contains adjacent copies and a change adds
+#   another copy, every base-side location is reported
+# scenario: Scenario: Base-side locations survive adjacent copies (R3.F1)
+#   Given a base file containing two adjacent copies of a 6+-line block and a change adding one more copy
+#   When the maintainer runs the checker with --diff
+#   Then every base-side location is reported
+def test_diff_base_locations_survive_adjacent_copies(tmp_path):
+    repo = make_repo(tmp_path, {"base.py": BLOCK + BLOCK})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "added.py").write_text(render(BLOCK), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(BLOCK)
+    assert tagged(candidate) == [
+        ("added.py", 1, 8, ""),
+        ("base.py", 1, 8, " (base)"),
+        ("base.py", 9, 16, " (base)"),
+    ]
+
+
 # claim: issue-125-EXT-1/E2/test_diff_binary_base_file_is_skipped_and_noted
 # claim text: a base-tree blob that is not decodable as UTF-8 is treated as
 #   binary: skipped and noted in the report, while the scan still completes and
@@ -673,6 +755,34 @@ def test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero(tmp_path):
     assert proc.returncode == 0
     assert "\\udce9" in proc.stdout
     assert "1 duplicated block found" in proc.stdout
+
+
+# claim: issue-125-PR3:R3.F2/PR3:R3.F2/test_non_repetitive_scan_scales_linearly
+# claim text: scanning a non-repetitive document of thousands of normalized
+#   lines completes without quadratic growth and leaves candidates unchanged
+# scenario: Scenario: Scan stays linear on non-repetitive input (R3.F2)
+#   Given a non-repetitive document of realistic size (thousands of normalized lines)
+#   When the maintainer runs the checker with --files
+#   Then the scan completes without quadratic growth (timing doubling check stays ~2x or below)
+#   And the reported candidates are unchanged
+def test_non_repetitive_scan_scales_linearly(tmp_path):
+    def timed_scan(size):
+        path = write_file(
+            tmp_path, f"unique-{size}.txt", [f"unique line {i:05d}" for i in range(size)]
+        )
+        samples = []
+        for _ in range(5):
+            started = time.perf_counter()
+            report = dc.scan_files([path])
+            samples.append(time.perf_counter() - started)
+        return min(samples), report.candidates
+
+    small_time, small_candidates = timed_scan(2000)
+    medium_time, medium_candidates = timed_scan(4000)
+    large_time, large_candidates = timed_scan(8000)
+    assert small_candidates == medium_candidates == large_candidates == ()
+    assert medium_time <= 2.2 * small_time
+    assert large_time <= 2.2 * medium_time
 
 
 ROW = ["alpha row line", "bravo row line", "charlie row line"]

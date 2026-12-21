@@ -123,41 +123,61 @@ def _doc_from_lines(path: str, raw_lines: Iterable[str], label: str = "") -> _Do
     return _Doc(path, tuple(t for t, _ in norm), tuple(n for _, n in norm), label)
 
 
-def _repeat_extension(texts: Sequence[str], start: int, period: int) -> int:
-    """End (exclusive) of the maximal region [start, end) with texts[i] ==
-    texts[i - period] throughout — the KMP-style period walk from `start`."""
-    end = start + period
+def _period_failure_tables(texts: Sequence[str]) -> dict[int, list[int]]:
+    """Build per-document LCP failure tables for collapse-eligible periods.
+
+    For each period p below MIN_BLOCK_LINES, table[start] is the longest
+    common prefix length of texts[start:] and texts[start + p:]. Filling
+    each table right-to-left takes linear time; there are only a constant
+    number of such periods. Larger periods are deliberately not collapsed.
+    """
     n = len(texts)
-    while end < n and texts[end] == texts[end - period]:
-        end += 1
-    return end
+    tables: dict[int, list[int]] = {}
+    for period in range(2, MIN_BLOCK_LINES):
+        table = [0] * (n + 1)
+        for start in range(n - period - 1, -1, -1):
+            if texts[start] == texts[start + period]:
+                table[start] = table[start + 1] + 1
+        tables[period] = table
+    return tables
 
 
-def _smallest_repeat_period(texts: Sequence[str], start: int) -> tuple[int, int] | None:
-    """Smallest period p >= 2 around `start` whose repeated region spans a
-    full candidate block plus one more repetition; None when start carries no
-    qualifying periodic repetition."""
-    n = len(texts)
-    for p in range(2, (n - start) // 2 + 1):
-        end = _repeat_extension(texts, start, p)
-        if end - start >= max(2 * p, MIN_BLOCK_LINES + p):
-            return p, end
+def _smallest_repeat_period(
+    texts: Sequence[str],
+    start: int,
+    failure_tables: dict[int, list[int]] | None = None,
+) -> tuple[int, int] | None:
+    """Return the smallest collapse-eligible period around `start`.
+
+    A period qualifies when its repeated region spans a full candidate block
+    plus one more repetition. Larger periods are intentionally not returned:
+    their copies can be disjoint and must remain available for pairing.
+    """
+    if start >= len(texts):
+        return None
+    if failure_tables is None:
+        failure_tables = _period_failure_tables(texts)
+    for period in range(2, MIN_BLOCK_LINES):
+        extension = failure_tables[period][start]
+        if extension >= max(period, MIN_BLOCK_LINES):
+            return period, start + period + extension
     return None
 
 
 def _keep_phase_representative(
-    texts: Sequence[str], start: int, regions: dict[int, dict]
+    texts: Sequence[str],
+    start: int,
+    regions: dict[int, dict],
+    failure_tables: dict[int, list[int]] | None = None,
 ) -> bool:
     """Whether window `start` earns its own pairing entry under review R2.F1.
 
-    True when start falls inside no seeded maximal repeated region and
-carries no qualifying periodic repetition of its own, or when it is the
-    first window of its phase class (offset mod p) inside the region that
-    contains it. All p phases are kept, so an external duplicate aligned to
-    any phase still fires. Regions are seeded once, by the smallest
-    qualifying period at the region's head; later windows consult the seed
-    instead of re-qualifying (a tail window's remaining span is too short
-    to qualify on its own).
+    Only minimal periods below MIN_BLOCK_LINES are collapsed. Their displaced
+    windows are self-overlapping and excluded by BR-2; larger periods can be
+    disjoint copies, so every window start is retained. True when start falls
+    inside no seeded region or is the first window of its phase class. Regions
+    are seeded once by the smallest qualifying period at the region's head;
+    later windows consult the seed instead of re-qualifying.
     """
     covering = next(
         (state for state in regions.values() if state["start"] <= start < state["end"]),
@@ -166,7 +186,7 @@ carries no qualifying periodic repetition of its own, or when it is the
     if covering is not None:
         state = covering
     else:
-        found = _smallest_repeat_period(texts, start)
+        found = _smallest_repeat_period(texts, start, failure_tables)
         if found is None:
             return True
         period, end = found
@@ -194,15 +214,15 @@ def _canonical_window_starts(texts: Sequence[str]) -> list[int]:
     represents it; disjoint copies of a block live in different runs and keep
     all their windows.
 
-    Periodic repetitions generalize this (review R2.F1): a maximal repeated
-    region with minimal period p >= 2 yields exactly one representative
-    window per phase class (offset mod p), detected by KMP-style period
-    walks. Doubling a region's length leaves the representative count -- and
-    therefore the reported candidate count -- unchanged.
+    Periodic repetitions generalize this (review R2.F1), but only when the
+    minimal period p is below MIN_BLOCK_LINES. Larger periods can describe
+    disjoint copies, so all their window starts are retained and candidate
+    grouping merges their locations.
     """
     starts: list[int] = []
     run_start = 0
     regions: dict[int, dict] = {}
+    failure_tables = _period_failure_tables(texts)
     for start in range(len(texts) - MIN_BLOCK_LINES + 1):
         if start > 0 and texts[start] != texts[start - 1]:
             run_start = start
@@ -211,7 +231,9 @@ def _canonical_window_starts(texts: Sequence[str]) -> list[int]:
         )
         if uniform and start > run_start:
             continue  # one representative per identical-line run (R1.F4)
-        if not uniform and not _keep_phase_representative(texts, start, regions):
+        if not uniform and not _keep_phase_representative(
+            texts, start, regions, failure_tables
+        ):
             continue  # later window of a represented phase class (R2.F1)
         starts.append(start)
     return starts
