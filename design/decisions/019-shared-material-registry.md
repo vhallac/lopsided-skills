@@ -1,6 +1,6 @@
 # 019 — Shared material between skills is registered and drift-guarded
 
-**Status:** accepted
+**Status:** accepted (amended 2026-12-19)
 
 ## Context
 
@@ -22,14 +22,15 @@ names every such item and its disposition.
   duplicated into each carrier; carriers never cross-reference each other's
   copies. A dedicated shared *reference* skill (a skill whose only purpose
   is to hold common text) is declined: it would make every consumer depend
-  on a third skill and violate the very self-containment 017 protects.
+  on a third skill and violate the very self-containment 018 protects.
   Light references to other skills remain allowed (AGENTS.md).
 - **An external registry names the shared material.**
   `tests/shared-material.json` lists each shared item with an id, kind,
   path, carrier list, and note; for fragment entries an optional `path`
   names the carrier file holding the heading (default `SKILL.md`). The
   registry lives outside `skills/`: it
-  has exactly one consumer, the drift test; no skill loads anything from
+  has two consumers — the drift test and the advisory candidate lint
+  (`tests/lint_shared_material.py`); no skill loads anything from
   it, so installed skill copies behave identically.
 - **A drift test enforces it.** `python3 tests/test_shared_material.py`
   checks completeness (every named carrier exists and carries the item)
@@ -38,6 +39,15 @@ names every such item and its disposition.
   gate: this repo has no CI workflow, the command itself is the gate.
 - **The kinds are exhaustive.** Each entry is `reference`, `script`, or
   `fragment`. Introducing a fourth kind requires a new decision.
+**Amended 2026-12-19 (issue #124):** the original wording "exactly one
+consumer, the drift test" was falsified by the candidate lint
+(`tests/lint_shared_material.py`, issue #124), which reads the registry to
+suppress registered pairs — the second `tests/` consumer. The consumer
+enumeration now names both. The rationale is unchanged: no skill loads
+anything from the registry, so installed skill copies behave identically.
+Schema, kinds, and the drift test's hard-gate semantics are unchanged — a
+continuation of this decision, not a supersede.
+
 - **Extends 018, supersedes nothing.** 018's rationale (self-containment,
   no cross-skill references) applies unchanged and is tightened: a
   reference between skills states a dependency, nothing else; its
@@ -46,7 +56,7 @@ names every such item and its disposition.
   and pointers stay inside ordinary instruction files), 010 (claim-record
   location — `scripts/test_rounds.py` is deliberately unregistered because
   its claim block is scoped per skill and committed claim ids are stable),
-  017 (extended as above).
+  018 (extended as above).
 
 ## Consequences
 

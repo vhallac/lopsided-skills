@@ -1,17 +1,26 @@
 // Session identity module unit tests (scaffold contract, unit-001).
-import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 
+import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 import {
   bindingsPath,
-  loadBindings,
   bindPane,
+  loadBindings,
   resolvePane,
   resolvePaneName,
 } from "../agent-mailbox/identity.mjs";
+import agentMailboxExtension from "../agent-mailbox/index.mjs";
+import {
+  latestReplacement,
+  rebindRequester,
+  recordReplacement,
+} from "../agent-mailbox/rebind.mjs";
+import { replyOutcome } from "../agent-mailbox/reply.mjs";
+import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 
 test("bindings live under <mailboxDir>/ext, not in the store root", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agent-mailbox-"));
@@ -115,12 +124,6 @@ test("resolvePaneName falls back to HC_TERMINAL_ID when AGENT_PANE and HERDR_PAN
 
 // ---- unit-007: session identity, pane-name reuse, and explicit rebind ----
 
-import { recordReplacement, rebindRequester, rebindPaneRequests, latestReplacement } from "../agent-mailbox/rebind.mjs";
-import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
-import { replyOutcome } from "../agent-mailbox/reply.mjs";
-import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
-import agentMailboxExtension from "../agent-mailbox/index.mjs";
-
 function fakePi() {
   const registered = [];
   const handlers = {};
@@ -222,9 +225,15 @@ test("RC-4/RC-4: agent_rebind delivers pending replies to the replacement sessio
   const { mailboxDir, requestId } = await replacedPaneSetup();
 
   // Replacement session starts (records the replacement, binds sess-2).
+  // The polling timer is disabled (probeMs: 0, issue#135): a live timer
+  // would consume the rebound replies on its own 2s tick before the
+  // explicit probeDeliveries read below, nondeterministically emptying
+  // the assertion under load. The awaited session_start probe still
+  // fires and is awaited via lastProbe.
   const pi = fakePi();
-  agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
+  const ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2", probeMs: 0 });
   await pi.handlers.session_start({}, {});
+  await ext?.lastProbe;
 
   // The operator (or the replacement session) calls agent_rebind explicitly.
   const tool = pi.registered.find((t) => t.name === "agent_rebind");
@@ -318,8 +327,15 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   // and gets a reply; then S3 takes over again. Each session_start fires a
   // background delivery probe; await it (issue#102) so the explicit
   // probeDeliveries calls below never race the fire-and-forget probe.
+  // The polling timer is disabled (probeMs: 0, issue#135): a live timer
+  // would consume settled replies under a resolved identity on its own
+  // 2s tick — racing both the rebound list (an S2-era timer can consume
+  // r2 before the rebind) and the final explicit probe (an S3-era timer
+  // can consume r1/r2 in the window after the rebind). Under load this
+  // made the assertions flaky; with the timer off, only the awaited
+  // session_start probes and the explicit probes below run.
   let pi = fakePi();
-  let ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
+  let ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2", probeMs: 0 });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
   const { requestId: r2 } = await dispatchRequest({
@@ -330,7 +346,7 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   });
 
   pi = fakePi();
-  ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-3" });
+  ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-3", probeMs: 0 });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
 
