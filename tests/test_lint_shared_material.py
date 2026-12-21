@@ -378,7 +378,7 @@ class TestScopeRules(LintFixture):
         self.assertEqual(status, 0)
         self.assertIn(CLEAN_MESSAGE, report)
 
-    # claim: issue-124-candidate-lint-BR-4/BVR-4/test_extensionless_scripts_under_scripts_dir_excluded
+    # claim: issue-124-candidate-lint-BR-4/BVR-3/test_extensionless_scripts_under_scripts_dir_excluded
     # claim text: scriptness is structural — a file with no script suffix but a scripts/ directory component is still a script, so such pairs never become candidates (maintainer scope rule 3; structural definition per R1.F5 operator amendment)
     # scenario: Scenario: scriptness is structural for files under scripts/
     #   Given two files in different skills sharing a block of 6 consecutive normalized lines
@@ -402,7 +402,7 @@ class TestRegistryHandling(LintFixture):
     resolution. The resolution test is direct because end-to-end script-entry
     suppression is unreachable under scope rule 3 on any tree."""
 
-    # claim: issue-124-candidate-lint-EXT-4/E4.a/test_malformed_registry_variants_fail
+    # claim: issue-124-candidate-lint-EXT-4/E3.a/test_malformed_registry_variants_fail
     # claim text: any malformed registry content beyond invalid JSON — a top level that is not a list, an entry that is not an object, a missing or empty id, an unknown kind, empty carriers, a script entry without a path, or a present path that is empty or not a string — is an internal error: reported and nonzero exit
     # scenario: Scenario: malformed registry entries are internal errors
     #   Given a shared-material registry beyond invalid JSON whose content
