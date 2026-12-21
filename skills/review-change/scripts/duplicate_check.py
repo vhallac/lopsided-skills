@@ -354,8 +354,10 @@ def render_report(report: ScanReport) -> str:
     Each candidate block lists every location as path plus line range, then a
     preview of the shared block's first PREVIEW_LINES lines. Content-identical
     files follow as separate warning lines, then the closing summary names the
-    candidate count (or the message "no duplicated blocks found" when clean)
-    and notes every skipped file. Paths are sanitized so a non-UTF-8 name
+    candidate count (or the message "no duplicated blocks found" when clean,
+    suffixed with "; identical files noted" when identical groups exist --
+    review R2.F3) and notes each distinct skipped file once (duplicate skip
+    inputs fold into one note). Paths are sanitized so a non-UTF-8 name
     renders as backslash-replaced text instead of crashing.
     """
     parts: list[str] = []
@@ -375,10 +377,15 @@ def _summary_line(report: ScanReport) -> str:
     count = len(report.candidates)
     if count == 0:
         head = "no duplicated blocks found"
+        if report.identical:
+            head += "; identical files noted"
     else:
         head = f"{count} duplicated block{'' if count == 1 else 's'} found"
     if report.skipped:
-        notes = ", ".join(f"{_safe_render(s.path)} ({s.reason})" for s in report.skipped)
+        notes = ", ".join(
+            f"{_safe_render(s.path)} ({s.reason})"
+            for s in dict.fromkeys(report.skipped)
+        )
         return f"{head}; skipped: {notes}"
     return head
 

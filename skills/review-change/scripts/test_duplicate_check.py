@@ -246,16 +246,46 @@ def test_identical_paths_passed_twice_warn_instead_of_candidate(tmp_path):
     assert report.candidates == ()
     assert report.identical == ((a, a),)
     assert dc.render_report(report) == (
-        f"identical files: {a}, {a}\n\nno duplicated blocks found"
+        f"identical files: {a}, {a}\n\nno duplicated blocks found; "
+        "identical files noted"
     )
 
 
+# claim: issue-125-EXT-5/E1/test_byte_identical_files_warn_instead_of_candidates
+# claim text: byte-identical inputs within a scanned file set are warned as
+#   identical and never paired; the clean-scan summary carries the corrected
+#   line "no duplicated blocks found; identical files noted" (review R2.F3)
+# scenario: Scenario: byte-identical files are warned instead of paired
+#   Given two byte-identical files in the scanned file set
+#   When the maintainer runs the checker with --files file1 file2
+#   Then the files are noted as identical
+#   And no candidate pair is reported
+#   And the summary reads "no duplicated blocks found; identical files noted"
 def test_byte_identical_files_warn_instead_of_candidates(tmp_path):
     a = write_file(tmp_path, "a.txt", BLOCK)
     b = write_file(tmp_path, "b.txt", BLOCK)
     report = dc.scan_files([a, b])
     assert report.candidates == ()
     assert report.identical == ((a, b),)
+    assert dc.render_report(report).endswith(
+        "no duplicated blocks found; identical files noted"
+    )
+
+
+# claim: issue-125-EXT-1/E3/test_duplicate_skip_notes_fold_into_one
+# claim text: a skip input repeated in the file set notes its skip once --
+#   duplicate skip notes fold into one note in the closing summary (review R2.F3)
+# scenario: Scenario: repeated skip notes fold into one
+#   Given a missing path passed twice in the file set
+#   When the maintainer runs the checker with --files missing missing
+#   Then the summary notes the skip once
+def test_duplicate_skip_notes_fold_into_one(tmp_path):
+    missing = str(tmp_path / "missing.txt")
+    proc = run_cli(["--files", missing, missing], tmp_path)
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == (
+        f"no duplicated blocks found; skipped: {missing} (not found)"
+    )
 
 
 def test_identical_dedupe_keeps_unique_file_candidates(tmp_path):
