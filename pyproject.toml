@@ -1,0 +1,13 @@
+[project]
+name = "lopsided-skills"
+version = "0.0.0"
+requires-python = ">=3.12"
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+# The bench suite deliberately mirrors test_rounds.py under two dirs; the
+# default "prepend" import mode collides on basename. importlib-mode imports
+# by path instead (issue #132).
+addopts = "--import-mode=importlib"

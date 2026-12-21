@@ -594,6 +594,7 @@ class WiringTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(RB_RESULTS.is_file(), "reviewbench oracle fixture required")
+    @unittest.skipUnless(HAVE_YAML, "PyYAML required; run under uv run --with pyyaml")
     def test_runner_wires_scoring(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -612,6 +613,7 @@ class WiringTests(unittest.TestCase):
             self.assertEqual(summary["score"], str(run_dir / "score.json"))
 
     @unittest.skipUnless(RB_RESULTS.is_file(), "reviewbench oracle fixture required")
+    @unittest.skipUnless(HAVE_YAML, "PyYAML required; run under uv run --with pyyaml")
     def test_runner_propagates_failure_status_as_exit_code(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -626,6 +628,7 @@ class WiringTests(unittest.TestCase):
             self.assertEqual(json.loads(r.stdout[r.stdout.index("{"):])["status"], "judge-failed")
 
     @unittest.skipUnless(RB_RESULTS.is_file(), "reviewbench oracle fixture required")
+    @unittest.skipUnless(HAVE_YAML, "PyYAML required; run under uv run --with pyyaml")
     def test_no_score_skips_scoring(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -13,12 +13,20 @@ scenario) sit above each test; the tests are the durable record (small path).
 """
 from __future__ import annotations
 
+import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
-from reportlib import Finding, _extract_anchor, parse_report
+pytest.importorskip("yaml")
+
+# Under --import-mode=importlib pytest does not add this dir to sys.path;
+# self-insert so the sibling reportlib resolves (same pattern as
+# evals/review-change/bench/test_bench.py).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from reportlib import Finding, _extract_anchor, parse_report  # noqa: E402
 
 BENCH = Path(__file__).resolve().parent.parent
 
