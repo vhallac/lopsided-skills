@@ -1,7 +1,7 @@
 """Tests for duplicate_check.py — detection core (issue #125).
 
 Run (pytest is not installed ambiently; uv fetches it):
-    uv run --with pytest -q test_duplicate_check.py
+    uv run --with pytest test_duplicate_check.py
 """
 
 import os
@@ -659,3 +659,9 @@ def test_repeated_row_run_external_duplicate_stays_reported(tmp_path):
     (candidate,) = report.candidates
     assert candidate.lines == tuple(ROW * 2)
     assert [loc.path for loc in candidate.locations] == [a, b]
+
+
+if __name__ == "__main__":
+    import pytest
+
+    raise SystemExit(pytest.main([__file__, "-q"]))
