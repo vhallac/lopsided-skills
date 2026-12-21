@@ -603,3 +603,59 @@ def test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero(tmp_path):
     assert proc.returncode == 0
     assert "\\udce9" in proc.stdout
     assert "1 duplicated block found" in proc.stdout
+
+
+ROW = ["alpha row line", "bravo row line", "charlie row line"]
+
+
+# claim: issue-125-EXT-7/E2/test_repeated_row_run_collapses_to_one_region_per_phase
+# claim text: a repeated multi-line row region contributes one representative
+#   window per phase class (offset mod the row length), KMP-style period detection
+# scenario: Scenario: a repeated multi-line row collapses to one representative window per phase class
+#   Given a scanned file made of one repeated multi-line row
+#   When the maintainer runs the checker
+#   Then the repeated region yields at most one representative window per phase class (start mod row length)
+#   And doubling the number of rows leaves the reported candidate count unchanged
+def test_repeated_row_run_collapses_to_one_region_per_phase(tmp_path):
+    texts = ROW * 4  # 12 lines, minimal period 3
+    starts = dc._canonical_window_starts(texts)
+    assert starts == [0, 1, 2]  # one representative per phase class (mod 3)
+
+
+# claim: issue-125-EXT-7/E2/test_repeated_row_run_doubled_collapses_to_one_region_per_phase
+# claim text: doubling a repeated region's length leaves both the phase-class
+#   representatives and the reported candidate count unchanged
+# scenario: Scenario: a repeated multi-line row collapses to one representative window per phase class
+#   Given a scanned file made of one repeated multi-line row
+#   When the maintainer runs the checker
+#   Then the repeated region yields at most one representative window per phase class (start mod row length)
+#   And doubling the number of rows leaves the reported candidate count unchanged
+def test_repeated_row_run_doubled_collapses_to_one_region_per_phase(tmp_path):
+    def candidates_for(root, reps):
+        root.mkdir()
+        texts = ROW * reps
+        a = write_file(root, "a.txt", texts)
+        b = write_file(root, "b.txt", texts + ["# b marker line"])
+        return dc.scan_files([a, b]).candidates
+
+    doubled = candidates_for(tmp_path / "doubled", 8)
+    small = candidates_for(tmp_path / "small", 4)
+    assert dc._canonical_window_starts(ROW * 8) == [0, 1, 2]
+    assert len(small) == len(doubled) == 1
+
+
+# claim: issue-125-EXT-7/E2/test_repeated_row_run_external_duplicate_stays_reported
+# claim text: an external duplicate aligned to a kept phase still yields a
+#   candidate naming both locations after the periodic collapse
+# scenario: Scenario: an external duplicate aligned to a kept phase is still reported
+#   Given a file made of one repeated multi-line row and a second file sharing one row of it
+#   When the maintainer runs the checker with --files
+#   Then a candidate naming both locations is reported
+def test_repeated_row_run_external_duplicate_stays_reported(tmp_path):
+    a = write_file(tmp_path, "a.txt", ROW * 4)  # 12 lines, period 3
+    b = write_file(tmp_path, "b.txt", ROW * 2 + ["# b marker line"])
+    report = dc.scan_files([a, b])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(ROW * 2)
+    assert [loc.path for loc in candidate.locations] == [a, b]

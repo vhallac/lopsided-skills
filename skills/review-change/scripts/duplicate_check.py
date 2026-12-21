@@ -123,6 +123,67 @@ def _doc_from_lines(path: str, raw_lines: Iterable[str], label: str = "") -> _Do
     return _Doc(path, tuple(t for t, _ in norm), tuple(n for _, n in norm), label)
 
 
+def _repeat_extension(texts: Sequence[str], start: int, period: int) -> int:
+    """End (exclusive) of the maximal region [start, end) with texts[i] ==
+    texts[i - period] throughout — the KMP-style period walk from `start`."""
+    end = start + period
+    n = len(texts)
+    while end < n and texts[end] == texts[end - period]:
+        end += 1
+    return end
+
+
+def _smallest_repeat_period(texts: Sequence[str], start: int) -> tuple[int, int] | None:
+    """Smallest period p >= 2 around `start` whose repeated region spans a
+    full candidate block plus one more repetition; None when start carries no
+    qualifying periodic repetition."""
+    n = len(texts)
+    for p in range(2, (n - start) // 2 + 1):
+        end = _repeat_extension(texts, start, p)
+        if end - start >= max(2 * p, MIN_BLOCK_LINES + p):
+            return p, end
+    return None
+
+
+def _keep_phase_representative(
+    texts: Sequence[str], start: int, regions: dict[int, dict]
+) -> bool:
+    """Whether window `start` earns its own pairing entry under review R2.F1.
+
+    True when start falls inside no seeded maximal repeated region and
+carries no qualifying periodic repetition of its own, or when it is the
+    first window of its phase class (offset mod p) inside the region that
+    contains it. All p phases are kept, so an external duplicate aligned to
+    any phase still fires. Regions are seeded once, by the smallest
+    qualifying period at the region's head; later windows consult the seed
+    instead of re-qualifying (a tail window's remaining span is too short
+    to qualify on its own).
+    """
+    covering = next(
+        (state for state in regions.values() if state["start"] <= start < state["end"]),
+        None,
+    )
+    if covering is not None:
+        state = covering
+    else:
+        found = _smallest_repeat_period(texts, start)
+        if found is None:
+            return True
+        period, end = found
+        old = regions.get(period)
+        if old is None or start >= old["end"]:
+            regions[period] = {
+                "start": start, "end": end, "period": period, "residues": set(),
+            }
+        state = regions[period]
+    period = state["period"]
+    residue = (start - state["start"]) % period
+    if residue in state["residues"]:
+        return False
+    state["residues"].add(residue)
+    return True
+
+
 def _canonical_window_starts(texts: Sequence[str]) -> list[int]:
     """Window starts to pair: one per identical-line run, plus every other.
 
@@ -132,17 +193,27 @@ def _canonical_window_starts(texts: Sequence[str]) -> list[int]:
     near-identical candidates (review R1.F4). The run's first window still
     represents it; disjoint copies of a block live in different runs and keep
     all their windows.
+
+    Periodic repetitions generalize this (review R2.F1): a maximal repeated
+    region with minimal period p >= 2 yields exactly one representative
+    window per phase class (offset mod p), detected by KMP-style period
+    walks. Doubling a region's length leaves the representative count -- and
+    therefore the reported candidate count -- unchanged.
     """
     starts: list[int] = []
     run_start = 0
+    regions: dict[int, dict] = {}
     for start in range(len(texts) - MIN_BLOCK_LINES + 1):
         if start > 0 and texts[start] != texts[start - 1]:
             run_start = start
         uniform = all(
             texts[start + k] == texts[start] for k in range(1, MIN_BLOCK_LINES)
         )
-        if not (uniform and start > run_start):
-            starts.append(start)
+        if uniform and start > run_start:
+            continue  # one representative per identical-line run (R1.F4)
+        if not uniform and not _keep_phase_representative(texts, start, regions):
+            continue  # later window of a represented phase class (R2.F1)
+        starts.append(start)
     return starts
 
 
