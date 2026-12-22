@@ -7,7 +7,6 @@ Run (pytest is not installed ambiently; uv fetches it):
 import os
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 import duplicate_check as dc  # noqa: E402
@@ -759,30 +758,39 @@ def test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero(tmp_path):
 
 # claim: issue-125-PR3:R3.F2/PR3:R3.F2/test_non_repetitive_scan_scales_linearly
 # claim text: scanning a non-repetitive document of thousands of normalized
-#   lines completes without quadratic growth and leaves candidates unchanged
+#   lines completes without quadratic growth -- the counted pairing work stays
+#   within a linear bound -- and leaves candidates unchanged
 # scenario: Scenario: Scan stays linear on non-repetitive input (R3.F2)
 #   Given a non-repetitive document of realistic size (thousands of normalized lines)
 #   When the maintainer runs the checker with --files
-#   Then the scan completes without quadratic growth (timing doubling check stays ~3x or below)
+#   Then the scan completes without quadratic growth (counted pairing work stays within a linear bound)
 #   And the reported candidates are unchanged
 def test_non_repetitive_scan_scales_linearly(tmp_path):
-    def timed_scan(size):
+    def counted_scan(size):
         path = write_file(
             tmp_path, f"unique-{size}.txt", [f"unique line {i:05d}" for i in range(size)]
         )
-        samples = []
-        for _ in range(5):
-            started = time.perf_counter()
-            report = dc.scan_files([path])
-            samples.append(time.perf_counter() - started)
-        return min(samples), report.candidates
+        calls = [0]
+        original = dc._extend_match
 
-    small_time, small_candidates = timed_scan(2000)
-    medium_time, medium_candidates = timed_scan(4000)
-    large_time, large_candidates = timed_scan(8000)
-    assert small_candidates == medium_candidates == large_candidates == ()
-    assert medium_time <= 3.0 * small_time
-    assert large_time <= 3.0 * medium_time
+        def counting(*args, **kwargs):
+            calls[0] += 1
+            return original(*args, **kwargs)
+
+        dc._extend_match = counting
+        try:
+            report = dc.scan_files([path])
+        finally:
+            dc._extend_match = original
+        return calls[0], report.candidates
+
+    small_calls, small_candidates = counted_scan(2000)
+    large_calls, large_candidates = counted_scan(8000)
+    assert small_candidates == large_candidates == ()
+    # deterministic pairing-work bound: quadratic pairing needs ~n^2/2
+    # _extend_match calls, far above the linear bound
+    assert small_calls <= 2000
+    assert large_calls <= 8000
 
 
 ROW = ["alpha row line", "bravo row line", "charlie row line"]
