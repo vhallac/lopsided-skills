@@ -10,6 +10,7 @@
 #                        worktree is detached at the requested commit
 set -uo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/worktree.sh"
+script_test="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 chmod +x "$script"
 
 pass=0 fail=0
@@ -33,6 +34,17 @@ mkdir "$repo" && git -C "$repo" init -q && git -C "$repo" config user.email t@t 
 echo x >"$repo/f" && git -C "$repo" add f && git -C "$repo" commit -qm first
 echo y >>"$repo/f" && git -C "$repo" commit -qam second
 first_rev=$(git -C "$repo" rev-parse HEAD~1)
+
+# Early-exit hook for the issue-137 mid-exit regression (scenario at end of
+# this script): create the foreign fixtures and a worktree, print the paths,
+# and exit before the scenarios run.
+if [ "${RW_EARLY_EXIT:-0}" = 1 ]; then
+	foreign=$(mktemp -d)
+	foreign2=$(mktemp -d)
+	wt_ee=$("$script" create "$repo" prEarlyExit "$first_rev" 2>/dev/null) && created+=("$wt_ee")
+	printf '%s\n%s\n%s\n%s\n' "$scratch" "$foreign" "$foreign2" "${wt_ee:-}"
+	exit 1
+fi
 
 # claim: review-worktree-SC-1/create/1_detached_at_requested_commit
 # claim text: create detaches the worktree at the requested commit, not merely in a detached state
@@ -81,6 +93,17 @@ if [ -n "$wt" ]; then
 else
 	bad "remove: skipped — no worktree from the create step"
 fi
+
+# claim: review-worktree-issue-137-SC-1/exit-cleanup/1_fixtures_removed_on_mid_exit
+# claim text: issue #137 — cleanup removes the scratch dir, both foreign fixture dirs, and the created worktree even when the test exits mid-run
+# scenario: Scenario: mid-test exit — Given the fixtures and a created worktree exist When a child run exits before the scenarios complete Then the scratch dir, both foreign dirs, and the created worktree are all absent
+child_out=$(RW_EARLY_EXIT=1 bash "$script_test" 2>/dev/null); child_st=$?
+midexit_ok=1
+[ $child_st -eq 1 ] || midexit_ok=0
+while IFS= read -r p; do
+	[ -n "$p" ] && [ ! -e "$p" ] || midexit_ok=0
+done <<<"$child_out"
+if [ $midexit_ok -eq 1 ]; then ok; else bad "mid-exit: expected exit 1 and all fixture paths absent, got st=$child_st out=$child_out"; fi
 
 echo "pass=$pass fail=$fail"
 [ $fail -eq 0 ]
