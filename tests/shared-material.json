@@ -11,6 +11,6 @@
     "kind": "fragment",
     "heading": "2. Variable Styling",
     "carriers": ["story-writing", "use-case-writing"],
-    "note": "Variable Styling table carried verbatim from use-case-writing's Shared Conventions into story-writing — duplicated per decision 017 (carriers never cross-reference), registered here so the drift test guards the copies (issue #141 triage, disposition: register). The heading anchor '2. Variable Styling' carries the source ordinal from use-case-writing's section numbering; story-writing's heading includes the same ordinal so one fragment entry anchors both carriers (heading levels differ, the drift test matches on the post-# heading text)."
+    "note": "Variable Styling table carried verbatim from use-case-writing's Shared Conventions into story-writing — duplicated per decision 019 (shared material is duplicated into each carrier, carriers never cross-reference; extends decision 018's self-containment rules), registered here so the drift test guards the copies (issue #141 triage, disposition: register). The heading anchor '2. Variable Styling' carries the source ordinal from use-case-writing's section numbering; story-writing's heading includes the same ordinal so one fragment entry anchors both carriers (heading levels differ, the drift test matches on the post-# heading text)."
   }
 ]
