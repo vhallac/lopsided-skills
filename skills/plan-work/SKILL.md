@@ -119,8 +119,9 @@ exists, the branch is already checked out here, and creating a second root
 on the same branch is impossible (git refuses a duplicate branch checkout).
 
 When you need a throwaway sandbox (e.g. `mktemp -d` fixtures or scratch
-dirs), create it under a task-namespaced root (`/tmp/<task-slug>/`) and
-register cleanup with `trap 'rm -rf ...' EXIT` so failures cannot leak it.
+dirs), create it under a task-namespaced root —
+`sandbox_dir=$(mktemp -d "/tmp/<task-slug>/sandbox-XXXXXX")` — and register
+cleanup with `trap 'rm -rf "$sandbox_dir"' EXIT` so failures cannot leak it.
 
 All subsequent steps run with root = the workspace path — `.todo/`
 is born inside it, and `plan.py init` in step 4 targets the workspace, not the
