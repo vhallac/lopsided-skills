@@ -554,6 +554,16 @@ the rules below describe the default when no manifest is declared.
   force-rewriting existing state never happens on inference. Name exactly what
   will be removed and wait for an explicit go — on both paths, even after a
   plan is approved, when the action was not in the approved plan.
+- **Throwaway sandboxes (both routes):** when the work needs a throwaway
+  sandbox (e.g. `mktemp -d` fixtures or scratch dirs), create it under a
+  task-namespaced root and register cleanup so failures cannot leak it:
+
+  ```bash
+  task_root="/tmp/<task-slug>"
+  mkdir -p "$task_root"
+  sandbox_dir=$(mktemp -d "$task_root/sandbox-XXXXXX")
+  trap 'rm -rf "$sandbox_dir"' EXIT
+  ```
 - Label verification honestly: inspection-only checks are reported as weak,
   not dressed up as command evidence.
 
