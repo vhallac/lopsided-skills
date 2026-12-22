@@ -43,8 +43,11 @@ trap 'rm -rf "$fake_gh_dir" "$scratch" "${foreign:-}"' EXIT
 
 # Early-exit hook for the issue-137 mid-exit regression (scenario at end of
 # this script): print the fixture paths and exit before the scenarios run.
+# Setup failures exit 90 — distinct from the intentional mid-exit status 1 —
+# so a failed setup can never satisfy the mid-exit claim.
 if [ "${WMT_EARLY_EXIT:-0}" = 1 ]; then
-	foreign=$(mktemp -d)
+	setup_failed() { echo "early-setup failure: $*" >&2; exit 90; }
+	foreign=$(mktemp -d) || setup_failed "foreign mktemp"
 	printf '%s\n%s\n%s\n' "$fake_gh_dir" "$scratch" "$foreign"
 	exit 1
 fi
@@ -121,10 +124,43 @@ if [ $st -eq 0 ] && ! git -C "$repo" worktree list --porcelain | grep -qF "$scra
 child_out=$(WMT_EARLY_EXIT=1 bash "$test_self" 2>/dev/null); child_st=$?
 midexit_ok=1
 [ $child_st -eq 1 ] || midexit_ok=0
+wmt_paths=0
 while IFS= read -r p; do
-	[ -n "$p" ] && [ ! -e "$p" ] || midexit_ok=0
+	if [ -n "$p" ]; then
+		wmt_paths=$((wmt_paths+1))
+		[ ! -e "$p" ] || midexit_ok=0
+	else
+		midexit_ok=0
+	fi
 done <<<"$child_out"
-if [ $midexit_ok -eq 1 ]; then ok; else bad "mid-exit: expected exit 1 and all fixture paths absent, got st=$child_st out=$child_out"; fi
+[ "$wmt_paths" -eq 3 ] || midexit_ok=0
+if [ $midexit_ok -eq 1 ]; then ok; else bad "mid-exit: expected exit 1, exactly 3 fixture paths, all absent, got st=$child_st paths=$wmt_paths out=$child_out"; fi
+
+# claim: test_worktree-issue-137-SC-1/exit-cleanup/2_setup_failure_cannot_green
+# claim text: issue #137 — a failure of the early-exit setup cannot satisfy the mid-exit cleanup claim: when the early foreign fixture is not created, the child exits with the setup-failure status and prints fewer than the three required fixture paths, so the mid-exit check fails
+# scenario: Scenario: setup failure cannot green — Given a PATH mktemp wrapper that fails the child's third mktemp call while WMT_EARLY_EXIT=1 When the child run performs the early-exit setup Then the child exits with a status other than the intentional mid-exit status and prints fewer than three paths
+wm_failwrap="$scratch/mktemp-failwrap"
+mkdir "$wm_failwrap"
+wm_real_mktemp="$(command -v mktemp)"
+wm_count="$wm_failwrap/count"
+: >"$wm_count"
+cat >"$wm_failwrap/mktemp" <<EOF
+#!/usr/bin/env bash
+n=\$(cat "$wm_count" 2>/dev/null || echo 0)
+n=\$((n+1))
+echo "\$n" >"$wm_count"
+if [ "\${WMT_EARLY_EXIT:-0}" = 1 ] && [ "\$n" -eq 3 ]; then exit 90; fi
+exec "$wm_real_mktemp" "\$@"
+EOF
+chmod +x "$wm_failwrap/mktemp"
+fail_out=$(PATH="$wm_failwrap:$PATH" WMT_EARLY_EXIT=1 bash "$test_self" 2>/dev/null); fail_st=$?
+fail_paths=0
+while IFS= read -r p; do [ -n "$p" ] && fail_paths=$((fail_paths+1)); done <<<"$fail_out"
+if [ "$fail_st" -ne 1 ] && [ "$fail_paths" -lt 3 ]; then
+	ok
+else
+	bad "setup-failure: expected a non-mid-exit status and fewer than 3 paths, got st=$fail_st paths=$fail_paths out=$fail_out"
+fi
 
 echo "pass=$pass fail=$fail"
 [ $fail -eq 0 ]
