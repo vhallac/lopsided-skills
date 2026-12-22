@@ -37,12 +37,16 @@ first_rev=$(git -C "$repo" rev-parse HEAD~1)
 
 # Early-exit hook for the issue-137 mid-exit regression (scenario at end of
 # this script): create the foreign fixtures and a worktree, print the paths,
-# and exit before the scenarios run.
+# and exit before the scenarios run. Setup failures exit 90 — distinct from
+# the intentional mid-exit status 1 — so a failed setup can never satisfy
+# the mid-exit claim.
 if [ "${RW_EARLY_EXIT:-0}" = 1 ]; then
-	foreign=$(mktemp -d)
-	foreign2=$(mktemp -d)
-	wt_ee=$("$script" create "$repo" prEarlyExit "$first_rev" 2>/dev/null) && created+=("$wt_ee")
-	printf '%s\n%s\n%s\n%s\n' "$scratch" "$foreign" "$foreign2" "${wt_ee:-}"
+	setup_failed() { echo "early-setup failure: $*" >&2; exit 90; }
+	foreign=$(mktemp -d) || setup_failed "foreign mktemp"
+	foreign2=$(mktemp -d) || setup_failed "foreign2 mktemp"
+	wt_ee=$("$script" create "$repo" prEarlyExit "$first_rev" 2>/dev/null) || setup_failed "early worktree create"
+	created+=("$wt_ee")
+	printf '%s\n%s\n%s\n%s\n' "$scratch" "$foreign" "$foreign2" "$wt_ee"
 	exit 1
 fi
 
@@ -100,10 +104,38 @@ fi
 child_out=$(RW_EARLY_EXIT=1 bash "$script_test" 2>/dev/null); child_st=$?
 midexit_ok=1
 [ $child_st -eq 1 ] || midexit_ok=0
+ee_paths=0
 while IFS= read -r p; do
-	[ -n "$p" ] && [ ! -e "$p" ] || midexit_ok=0
+	if [ -n "$p" ]; then
+		ee_paths=$((ee_paths+1))
+		[ ! -e "$p" ] || midexit_ok=0
+	else
+		midexit_ok=0
+	fi
 done <<<"$child_out"
-if [ $midexit_ok -eq 1 ]; then ok; else bad "mid-exit: expected exit 1 and all fixture paths absent, got st=$child_st out=$child_out"; fi
+[ "$ee_paths" -eq 4 ] || midexit_ok=0
+if [ $midexit_ok -eq 1 ]; then ok; else bad "mid-exit: expected exit 1, exactly 4 fixture paths, all absent, got st=$child_st paths=$ee_paths out=$child_out"; fi
+
+# claim: review-worktree-issue-137-SC-1/exit-cleanup/2_setup_failure_cannot_green
+# claim text: issue #137 — a failure of the early-exit setup cannot satisfy the mid-exit cleanup claim: when the early worktree creation fails, the child exits with the setup-failure status and prints fewer than the four required fixture paths, so the mid-exit check fails
+# scenario: Scenario: setup failure cannot green — Given a PATH mktemp wrapper that fails only the early worktree's mktemp call When the child run performs the early-exit setup Then the child exits with a status other than the intentional mid-exit status and prints fewer than four paths
+ee_failwrap="$scratch/mktemp-failwrap"
+mkdir "$ee_failwrap"
+real_mktemp="$(command -v mktemp)"
+cat >"$ee_failwrap/mktemp" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do case "\$a" in *prEarlyExit*) exit 90 ;; esac; done
+exec "$real_mktemp" "\$@"
+EOF
+chmod +x "$ee_failwrap/mktemp"
+fail_out=$(PATH="$ee_failwrap:$PATH" RW_EARLY_EXIT=1 bash "$script_test" 2>/dev/null); fail_st=$?
+fail_paths=0
+while IFS= read -r p; do [ -n "$p" ] && fail_paths=$((fail_paths+1)); done <<<"$fail_out"
+if [ "$fail_st" -ne 1 ] && [ "$fail_paths" -lt 4 ]; then
+	ok
+else
+	bad "setup-failure: expected a non-mid-exit status and fewer than 4 paths, got st=$fail_st paths=$fail_paths out=$fail_out"
+fi
 
 echo "pass=$pass fail=$fail"
 [ $fail -eq 0 ]
