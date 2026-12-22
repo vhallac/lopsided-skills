@@ -318,8 +318,11 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   // and gets a reply; then S3 takes over again. Each session_start fires a
   // background delivery probe; await it (issue#102) so the explicit
   // probeDeliveries calls below never race the fire-and-forget probe.
+  // probeMs: 0 disables the default 2000 ms idle poll timer (issue#139): a
+  // timer probe firing between the rebind and the explicit probes would
+  // consume replies and empty the observed delivery list.
   let pi = fakePi();
-  let ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2" });
+  let ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-2", probeMs: 0 });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
   const { requestId: r2 } = await dispatchRequest({
@@ -330,7 +333,7 @@ test("agent_rebind after double restart rebinds the full replacement chain (S1 a
   });
 
   pi = fakePi();
-  ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-3" });
+  ext = agentMailboxExtension(pi, { mailboxDir, paneName: "driver-a", sessionId: "sess-3", probeMs: 0 });
   await pi.handlers.session_start({}, {});
   await ext?.lastProbe;
 
