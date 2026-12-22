@@ -20,6 +20,7 @@
 # mirroring the skill's layout. gh is stubbed via a fake bin dir.
 set -uo pipefail
 cd "$(dirname "$0")"
+test_self="$PWD/$(basename "$0")"
 script=./worktree.sh
 chmod +x "$script"
 
@@ -39,6 +40,15 @@ export PATH="$fake_gh_dir:$PATH"
 
 scratch=$(mktemp -d /tmp/wt-test-XXXXXX)
 trap 'rm -rf "$fake_gh_dir" "$scratch" "${foreign:-}"' EXIT
+
+# Early-exit hook for the issue-137 mid-exit regression (scenario at end of
+# this script): print the fixture paths and exit before the scenarios run.
+if [ "${WMT_EARLY_EXIT:-0}" = 1 ]; then
+	foreign=$(mktemp -d)
+	printf '%s\n%s\n%s\n' "$fake_gh_dir" "$scratch" "$foreign"
+	exit 1
+fi
+
 repo="$scratch/repo"
 mkdir "$repo" && git -C "$repo" init -q && git -C "$repo" config user.email t@t && git -C "$repo" config user.name t
 echo x >"$repo/f" && git -C "$repo" add f && git -C "$repo" commit -qm x
@@ -104,6 +114,17 @@ if [ $st -ne 0 ] && [ -d "$wt" ]; then ok; else bad "case5: expected derived-bra
 : >"$pr_stub"
 out=$("$script" release "$repo" "$stream" fix/foo 2>&1) && st=0 || st=$?
 if [ $st -eq 0 ] && ! git -C "$repo" worktree list --porcelain | grep -qF "$scratch/repo-wt/$stream"; then ok; else bad "case6: expected list-clean release, got st=$st out=$out"; fi
+
+# claim: test_worktree-issue-137-SC-1/exit-cleanup/1_fixtures_removed_on_mid_exit
+# claim text: issue #137 — the EXIT trap removes the fake gh dir, the scratch dir, and the foreign fixture dir even when the test exits mid-run
+# scenario: Scenario: mid-test exit — Given the fixtures exist When a child run exits before the scenarios complete Then the fake gh dir, the scratch dir, and the foreign dir are all absent
+child_out=$(WMT_EARLY_EXIT=1 bash "$test_self" 2>/dev/null); child_st=$?
+midexit_ok=1
+[ $child_st -eq 1 ] || midexit_ok=0
+while IFS= read -r p; do
+	[ -n "$p" ] && [ ! -e "$p" ] || midexit_ok=0
+done <<<"$child_out"
+if [ $midexit_ok -eq 1 ]; then ok; else bad "mid-exit: expected exit 1 and all fixture paths absent, got st=$child_st out=$child_out"; fi
 
 echo "pass=$pass fail=$fail"
 [ $fail -eq 0 ]
