@@ -5,5 +5,12 @@
     "path": "scripts/rounds.py",
     "carriers": ["publish-review", "review-change"],
     "note": "Intentional duplication per decision 017 (skills are self-contained; shared code is carried into each carrier, never cross-referenced). This registry holds exactly one entry at merge time (issue #123 acceptance condition). scripts/test_rounds.py is deliberately NOT registered: its claim block is scoped per skill (claim ids 118-SC-6/1 vs 118-SC-6/2), so renumbering would violate decision 010 (committed claim ids are stable) while an identity comparison modulo the claim block already guards the copies (tests/test_skill_script_paths.py::test_rounds_test_copies_match_modulo_claim_block)."
+  },
+  {
+    "id": "variable-styling-table",
+    "kind": "fragment",
+    "heading": "2. Variable Styling",
+    "carriers": ["story-writing", "use-case-writing"],
+    "note": "Variable Styling table carried verbatim from use-case-writing's Shared Conventions into story-writing — duplicated per decision 017 (carriers never cross-reference), registered here so the drift test guards the copies (issue #141 triage, disposition: register). The heading anchor '2. Variable Styling' carries the source ordinal from use-case-writing's section numbering; story-writing's heading includes the same ordinal so one fragment entry anchors both carriers (heading levels differ, the drift test matches on the post-# heading text)."
   }
 ]

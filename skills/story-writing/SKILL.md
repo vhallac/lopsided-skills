@@ -36,7 +36,7 @@ GET /api/v4/resource?_resourceId_ ; call it _resourceData_
 Call use case _Validate Order_; provide _order_ as input
 ```
 
-## Variable Styling
+## 2. Variable Styling
 
 | Element | Style |
 |---------|-------|
