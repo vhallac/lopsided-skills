@@ -38,7 +38,7 @@ chmod +x "$fake_gh_dir/gh"
 export PATH="$fake_gh_dir:$PATH"
 
 scratch=$(mktemp -d /tmp/wt-test-XXXXXX)
-trap 'rm -rf "$scratch"' EXIT
+trap 'rm -rf "$fake_gh_dir" "$scratch" "${foreign:-}"' EXIT
 repo="$scratch/repo"
 mkdir "$repo" && git -C "$repo" init -q && git -C "$repo" config user.email t@t && git -C "$repo" config user.name t
 echo x >"$repo/f" && git -C "$repo" add f && git -C "$repo" commit -qm x
@@ -59,7 +59,6 @@ foreign=$(mktemp -d)
 cd "$foreign"
 out=$("$script_abs" release "$repo" "$stream" 2>&1) && st=0 || st=$?
 cd -
-rm -rf "$foreign"
 if [ $st -eq 0 ] && [ ! -d "$wt" ]; then ok; else bad "foreign-cwd: expected success+removal from foreign cwd, got st=$st out=$out"; fi
 git -C "$repo" worktree add -q "$scratch/repo-wt/$stream" "$stream" 2>/dev/null || git -C "$repo" worktree add -q "$scratch/repo-wt/$stream" -b "$stream" 2>/dev/null
 

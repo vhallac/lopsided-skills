@@ -25,7 +25,7 @@ cleanup() {
       "$script" remove "$repo" "$wt" >/dev/null 2>&1 || true
     fi
   done
-  rm -rf "$scratch"
+  rm -rf "$scratch" "${foreign:-}" "${foreign2:-}"
 }
 trap cleanup EXIT
 repo="$scratch/repo"
@@ -61,7 +61,6 @@ cd "$foreign2"
 out2=$("$script" create "$repo" pr144 "$first_rev" 2>/dev/null) && st2=0 || st2=$?
 created+=("$out2")
 cd - >/dev/null
-rm -rf "$foreign" "$foreign2"
 head_rev2=$(git -C "$out2" rev-parse HEAD 2>/dev/null)
 if [ $st2 -eq 0 ] && [ -d "$out2" ] && [ "$(basename "$out2")" != "$out2" ] \
    && [ -z "$(git -C "$out2" symbolic-ref -q HEAD 2>/dev/null)" ] \
