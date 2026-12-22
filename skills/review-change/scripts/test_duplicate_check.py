@@ -758,39 +758,37 @@ def test_non_utf8_base_path_in_diff_mode_renders_and_exits_zero(tmp_path):
 
 # claim: issue-125-PR3:R3.F2/PR3:R3.F2/test_non_repetitive_scan_scales_linearly
 # claim text: scanning a non-repetitive document of thousands of normalized
-#   lines completes without quadratic growth -- the counted pairing work stays
-#   within a linear bound -- and leaves candidates unchanged
-# scenario: Scenario: Scan stays linear on non-repetitive input (R3.F2)
+#   lines keeps deterministic scan-phase work linear: normalized-line
+#   comparisons in _period_failure_tables and _canonical_window_starts are
+#   counted against a linear bound, and reported candidates are unchanged
+# scenario: Scenario: Scan-phase work stays linear on non-repetitive input (R3.F2)
 #   Given a non-repetitive document of realistic size (thousands of normalized lines)
 #   When the maintainer runs the checker with --files
-#   Then the scan completes without quadratic growth (counted pairing work stays within a linear bound)
+#   Then normalized-line comparisons in _period_failure_tables and _canonical_window_starts stay within a linear bound
 #   And the reported candidates are unchanged
 def test_non_repetitive_scan_scales_linearly(tmp_path):
     def counted_scan(size):
         path = write_file(
             tmp_path, f"unique-{size}.txt", [f"unique line {i:05d}" for i in range(size)]
         )
-        calls = [0]
-        original = dc._extend_match
-
-        def counting(*args, **kwargs):
-            calls[0] += 1
-            return original(*args, **kwargs)
-
-        dc._extend_match = counting
+        previous_work = dc.SCAN_WORK_UNITS
+        dc.SCAN_WORK_UNITS = 0
         try:
             report = dc.scan_files([path])
+            work = dc.SCAN_WORK_UNITS
         finally:
-            dc._extend_match = original
-        return calls[0], report.candidates
+            dc.SCAN_WORK_UNITS = previous_work
+        return work, report.candidates
 
-    small_calls, small_candidates = counted_scan(2000)
-    large_calls, large_candidates = counted_scan(8000)
+    small_work, small_candidates = counted_scan(2000)
+    large_work, large_candidates = counted_scan(8000)
     assert small_candidates == large_candidates == ()
-    # deterministic pairing-work bound: quadratic pairing needs ~n^2/2
-    # _extend_match calls, far above the linear bound
-    assert small_calls <= 2000
-    assert large_calls <= 8000
+    assert 0 < small_work < large_work
+    # deterministic scan-phase bound: quadratic canonicalization needs ~n^2
+    # normalized-line comparisons, far above the linear bound
+    assert small_work <= 20 * 2000
+    assert large_work <= 20 * 8000
+    assert large_work <= 5 * small_work
 
 
 ROW = ["alpha row line", "bravo row line", "charlie row line"]

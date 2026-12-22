@@ -44,6 +44,9 @@ from typing import Iterable, Iterator, Sequence
 
 MIN_BLOCK_LINES = 6
 
+# Deterministic scan-phase work counter; reset and inspected by the scaling gate.
+SCAN_WORK_UNITS = 0
+
 _FNV64_OFFSET = 0xCBF29CE484222325
 _FNV64_PRIME = 0x100000001B3
 _MASK64 = 0xFFFFFFFFFFFFFFFF
@@ -134,6 +137,13 @@ def _doc_from_lines(path: str, raw_lines: Iterable[str], label: str = "") -> _Do
     return _Doc(path, tuple(t for t, _ in norm), tuple(n for _, n in norm), label)
 
 
+def _scan_lines_equal(a: str, b: str) -> bool:
+    """Compare normalized lines and record one scan-phase work unit."""
+    global SCAN_WORK_UNITS
+    SCAN_WORK_UNITS += 1
+    return a == b
+
+
 def _period_failure_tables(texts: Sequence[str]) -> dict[int, list[int]]:
     """Build per-document LCP failure tables for collapse-eligible periods.
 
@@ -147,7 +157,7 @@ def _period_failure_tables(texts: Sequence[str]) -> dict[int, list[int]]:
     for period in range(2, MIN_BLOCK_LINES):
         table = [0] * (n + 1)
         for start in range(n - period - 1, -1, -1):
-            if texts[start] == texts[start + period]:
+            if _scan_lines_equal(texts[start], texts[start + period]):
                 table[start] = table[start + 1] + 1
         tables[period] = table
     return tables
@@ -244,10 +254,11 @@ def _canonical_window_starts(texts: Sequence[str]) -> list[int]:
     regions: dict[int, dict] = {}
     failure_tables = _period_failure_tables(texts)
     for start in range(len(texts) - MIN_BLOCK_LINES + 1):
-        if start > 0 and texts[start] != texts[start - 1]:
+        if start > 0 and not _scan_lines_equal(texts[start], texts[start - 1]):
             run_start = start
         uniform = all(
-            texts[start + k] == texts[start] for k in range(1, MIN_BLOCK_LINES)
+            _scan_lines_equal(texts[start + k], texts[start])
+            for k in range(1, MIN_BLOCK_LINES)
         )
         if uniform and start > run_start:
             continue  # one representative per identical-line run (R1.F4)
