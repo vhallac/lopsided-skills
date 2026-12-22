@@ -1024,6 +1024,60 @@ def test_maximal_block_outcomes_survive_pairing(tmp_path):
     assert locs(longer_candidate) == [(a, 1, 8), (b, 1, 8)]
 
 
+def counted_diff_base_side_scan(tmp_path, repetitions):
+    root = tmp_path / f"n{repetitions}"
+    root.mkdir()
+    repo = make_repo(root, {"base.py": ROW6 * repetitions})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "added.py").write_text(
+        render(ROW6 * repetitions + ["# head marker line"]), encoding="utf-8"
+    )
+    commit_all(repo, "head")
+    calls = [0]
+    original = dc._extend_match
+
+    def counting(*args, **kwargs):
+        if kwargs.get("same_doc") is False:
+            calls[0] += 1
+        return original(*args, **kwargs)
+
+    dc._extend_match = counting
+    try:
+        report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    finally:
+        dc._extend_match = original
+    return calls[0], report.candidates
+
+
+# claim: issue-125-PR5:R5.F2/PR5:R5.F2/test_diff_base_side_pairing_work_is_linear
+# claim text: diff-mode base-side pairing over a six-line row repeated N times performs bounded, linearly growing _extend_match work rather than quadratic all-pairs probing
+# scenario: Scenario: Base-side periodic pairing work stays linear (R5.F2)
+#   Given a base file with a six-line row repeated N times and a head file repeating it plus one marker
+#   When the maintainer runs the checker with --diff for increasing N
+#   Then base-side _extend_match calls grow within a linear bound
+def test_diff_base_side_pairing_work_is_linear(tmp_path):
+    small_calls, _ = counted_diff_base_side_scan(tmp_path, 10)
+    large_calls, _ = counted_diff_base_side_scan(tmp_path, 40)
+
+    assert small_calls <= 4 * 10
+    assert large_calls <= 4 * 40
+    assert large_calls <= 6 * small_calls
+
+
+# claim: issue-125-PR5:R5.F2/PR5:R5.F2/test_diff_base_side_report_stays_bounded
+# claim text: diff-mode base-side scanning of periodic repetitions keeps a bounded representative report instead of one candidate per repetition
+# scenario: Scenario: Base-side periodic report stays bounded (R5.F2)
+#   Given a base file with a six-line row repeated N times and a head file repeating it plus one marker
+#   When the maintainer runs the checker with --diff for increasing N
+#   Then the report does not grow one candidate per repetition
+def test_diff_base_side_report_stays_bounded(tmp_path):
+    _, small_candidates = counted_diff_base_side_scan(tmp_path, 10)
+    _, large_candidates = counted_diff_base_side_scan(tmp_path, 40)
+
+    assert len(small_candidates) <= 2
+    assert len(large_candidates) <= 2
+
+
 if __name__ == "__main__":
     import pytest
 

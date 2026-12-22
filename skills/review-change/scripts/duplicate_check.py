@@ -27,7 +27,8 @@ at least MIN_BLOCK_LINES normalized lines -- overlapping alignments collapse
 to their phase representative while disjoint copies stay pairable. Pairing
 caches maximal bonds by document pair and relative alignment. A probe contained
 in an already collected bond is redundant; distinct maximal extensions remain
-pairable without resuming all-pairs enumeration.
+pairable without resuming all-pairs enumeration. Diff-mode reports retain
+bounded shortest/longest representatives of exact-repeat content families.
 """
 
 from __future__ import annotations
@@ -337,6 +338,47 @@ def find_candidates(documents: Iterable[tuple[str, str]]) -> list[Candidate]:
 PREVIEW_LINES = 3
 
 
+def _exact_repeat_unit(block: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Return the smallest exact repeating unit of `block`, if it has one."""
+    prefix = [0] * len(block)
+    for i in range(1, len(block)):
+        j = prefix[i - 1]
+        while j and block[i] != block[j]:
+            j = prefix[j - 1]
+        if block[i] == block[j]:
+            j += 1
+        prefix[i] = j
+    period = len(block) - prefix[-1]
+    if period < len(block) and len(block) % period == 0:
+        return block[:period]
+    return None
+
+
+def _diff_report_representatives(
+    blocks: Iterable[tuple[str, ...]],
+) -> set[tuple[str, ...]]:
+    """Keep bounded shortest/longest representatives of exact-repeat families.
+
+    Periodic diff alignments can produce a chain of nested repeated blocks.
+    Keeping the shortest and longest content in each exact-repeat family bounds
+    the final diff report without merging distinct non-repetitive blocks.
+    """
+    families: dict[tuple[str, ...], set[tuple[str, ...]]] = {}
+    for block in blocks:
+        unit = _exact_repeat_unit(block)
+        families.setdefault(unit if unit is not None else block, set()).add(block)
+
+    representatives: set[tuple[str, ...]] = set()
+    for family in families.values():
+        lengths = {len(block) for block in family}
+        shortest = min(lengths)
+        longest = max(lengths)
+        representatives.update(
+            block for block in family if len(block) in (shortest, longest)
+        )
+    return representatives
+
+
 @dataclass(frozen=True)
 class SkippedFile:
     """A named file that could not become a scan document, with its reason."""
@@ -607,7 +649,8 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
     once and never indexed (inverted scan). Every base-side location carries
     the label " (base)"; base files failing strict UTF-8 decoding are treated
     as binary: skipped and noted (assumption A-2). A bad revision raises
-    GitError -- the internal-error path.
+    GitError -- the internal-error path. Base-side probes deduplicate maximal
+    bonds, and exact-repeat report families retain bounded representatives.
     """
     diff_args = ["diff", "--unified=0", "--no-color", "--no-prefix", base]
     if head is not None:
@@ -628,9 +671,27 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
             continue
         base_doc = _doc_from_lines(path, text.splitlines(), label=_BASE_LABEL)
         hashes = [line_hash(t) for t in base_doc.texts]
+        # Cache maximal bonds per base document. A contained probe at the same
+        # relative alignment has exactly the same outcome and is redundant.
+        bonds: dict[tuple[int, int], list[tuple[Location, Location]]] = {}
         for start_b in _canonical_window_starts(base_doc.texts):
             hits = index.get(window_fingerprint(hashes, start_b))
             for doc_idx, start_a in hits or ():
+                key = (doc_idx, start_a - start_b)
+                line_a = change_docs[doc_idx].provenance[start_a]
+                end_line_a = change_docs[doc_idx].provenance[
+                    start_a + MIN_BLOCK_LINES - 1
+                ]
+                line_b = base_doc.provenance[start_b]
+                end_line_b = base_doc.provenance[start_b + MIN_BLOCK_LINES - 1]
+                if any(
+                    old_a.start_line <= line_a
+                    and end_line_a <= old_a.end_line
+                    and old_b.start_line <= line_b
+                    and end_line_b <= old_b.end_line
+                    for old_a, old_b in bonds.get(key, ())
+                ):
+                    continue
                 match = _extend_match(
                     change_docs[doc_idx], start_a, base_doc, start_b, same_doc=False
                 )
@@ -638,6 +699,14 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
                     continue
                 block, loc_a, loc_b = match
                 grouped.setdefault(block, set()).update((loc_a, loc_b))
+                bonds.setdefault(key, []).append((loc_a, loc_b))
+
+    # Keep _group_intra_pairs semantics intact, but bound repetitive content
+    # families in the final diff report.
+    representatives = _diff_report_representatives(grouped)
+    for block in list(grouped):
+        if block not in representatives:
+            del grouped[block]
 
     return ScanReport(
         candidates=tuple(_sorted_candidates(grouped)),
