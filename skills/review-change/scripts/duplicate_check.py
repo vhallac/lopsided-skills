@@ -21,8 +21,13 @@ location.
 
 Repetitions are collapsed only when their minimal period is shorter than
 MIN_BLOCK_LINES; per-document failure tables make that period detection
-linear. Longer-period repetitions retain every window start so disjoint
-copies remain eligible for pairing and grouping.
+linear. Inside a periodic repetition, a same-phase window start is kept
+exactly when it is separated from the previously kept same-phase start by
+at least MIN_BLOCK_LINES normalized lines -- overlapping alignments collapse
+to their phase representative while disjoint copies stay pairable. Pairing
+enumerates candidate pairs but stops each entry's scan at the first
+successful bond; grouping is keyed by block content, so one edge per entry
+collects its location without all-pairs enumeration.
 """
 
 from __future__ import annotations
@@ -175,14 +180,18 @@ def _keep_phase_representative(
     regions: dict[int, dict],
     failure_tables: dict[int, list[int]] | None = None,
 ) -> bool:
-    """Whether window `start` earns its own pairing entry under review R2.F1.
+    """Whether window `start` earns its own pairing entry under review R4.F1.
 
-    Only minimal periods below MIN_BLOCK_LINES are collapsed. Their displaced
-    windows are self-overlapping and excluded by BR-2; larger periods can be
-    disjoint copies, so every window start is retained. True when start falls
-    inside no seeded region or is the first window of its phase class. Regions
-    are seeded once by the smallest qualifying period at the region's head;
-    later windows consult the seed instead of re-qualifying.
+    Only minimal periods below MIN_BLOCK_LINES are seeded as regions; larger
+    periods keep every window start. Inside a seeded region, window starts
+    are grouped by phase (offset mod the period) and a start is kept exactly
+    when it is separated from the previously kept start of its phase by at
+    least MIN_BLOCK_LINES normalized lines -- closer starts are overlapping
+    alignments of the same repetition and collapse to that phase
+    representative, while farther same-phase starts are disjoint copies and
+    stay pairable (R4.F1). Regions are seeded once by the smallest
+    qualifying period at the region's head; later windows consult the seed
+    instead of re-qualifying.
     """
     covering = next(
         (state for state in regions.values() if state["start"] <= start < state["end"]),
@@ -198,14 +207,15 @@ def _keep_phase_representative(
         old = regions.get(period)
         if old is None or start >= old["end"]:
             regions[period] = {
-                "start": start, "end": end, "period": period, "residues": set(),
+                "start": start, "end": end, "period": period, "last": {},
             }
         state = regions[period]
     period = state["period"]
     residue = (start - state["start"]) % period
-    if residue in state["residues"]:
-        return False
-    state["residues"].add(residue)
+    last_kept = state["last"].get(residue)
+    if last_kept is not None and start - last_kept < MIN_BLOCK_LINES:
+        return False  # overlapping alignment: collapses to its phase representative
+    state["last"][residue] = start
     return True
 
 
@@ -219,10 +229,14 @@ def _canonical_window_starts(texts: Sequence[str]) -> list[int]:
     represents it; disjoint copies of a block live in different runs and keep
     all their windows.
 
-    Periodic repetitions generalize this (review R2.F1), but only when the
-    minimal period p is below MIN_BLOCK_LINES. Larger periods can describe
-    disjoint copies, so all their window starts are retained and candidate
-    grouping merges their locations.
+    Periodic repetitions generalize this (review R4.F1): inside a region
+    whose minimal period p is below MIN_BLOCK_LINES, a same-phase window
+    start is kept exactly when it lies at least MIN_BLOCK_LINES normalized
+    lines after the previously kept start of its phase. Closer starts are
+    overlapping alignments of one repetition and collapse to the phase
+    representative; separated same-phase starts are disjoint copies and stay
+    pairable. Larger periods keep every window start; candidate grouping
+    merges their locations.
     """
     starts: list[int] = []
     run_start = 0
@@ -259,7 +273,16 @@ def _group_intra_pairs(
     index: dict[int, list[tuple[int, int]]],
     grouped: dict[tuple[str, ...], set[Location]],
 ) -> None:
-    """Match docs against each other (and themselves) into `grouped`."""
+    """Match docs against each other (and themselves) into `grouped`.
+
+    Each entry's scan stops at the FIRST successful bond (review R4.F2): a
+    failed candidate -- fingerprint collision or same-doc self-overlap --
+    does not consume the entry, and the scan continues to the next
+    candidate, but one successful edge suffices to collect the entry's
+    location because grouping is keyed by block content. The remaining
+    all-pairs enumeration is redundant work; dropping it bounds the pairing
+    cost for adjacent large-period repetitions.
+    """
     for entries in index.values():
         for i, (doc_a, start_a) in enumerate(entries):
             for doc_b, start_b in entries[i + 1:]:
@@ -270,6 +293,7 @@ def _group_intra_pairs(
                     continue
                 block, loc_a, loc_b = match
                 grouped.setdefault(block, set()).update((loc_a, loc_b))
+                break  # first bond ends this entry's scan (R4.F2)
 
 
 def _sorted_candidates(grouped: dict[tuple[str, ...], set[Location]]) -> list[Candidate]:

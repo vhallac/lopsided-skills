@@ -786,50 +786,162 @@ def test_non_repetitive_scan_scales_linearly(tmp_path):
 
 
 ROW = ["alpha row line", "bravo row line", "charlie row line"]
+ALPHA_BETA = ["alpha", "beta"]
 
 
-# claim: issue-125-EXT-7/E2/test_repeated_row_run_collapses_to_one_region_per_phase
-# claim text: a repeated multi-line row region contributes one representative
-#   window per phase class (offset mod the row length), KMP-style period detection
-# scenario: Scenario: a repeated multi-line row collapses to one representative window per phase class
-#   Given a scanned file made of one repeated multi-line row
-#   When the maintainer runs the checker
-#   Then the repeated region yields at most one representative window per phase class (start mod row length)
-def test_repeated_row_run_collapses_to_one_region_per_phase(tmp_path):
-    texts = ROW * 4  # 12 lines, minimal period 3
-    starts = dc._canonical_window_starts(texts)
-    assert starts == [0, 1, 2]  # one representative per phase class (mod 3)
+# Regression pins for review R4.F1: a same-phase window start inside a
+# periodic repetition is kept exactly when it is separated from the
+# previously kept same-phase start by >= MIN_BLOCK_LINES normalized lines,
+# so disjoint copies stay pairable in every path; closer alignments collapse
+# to the phase representative.
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_periodic_row_keeps_phase_windows_min_block_lines_apart
+# claim text: inside a periodic repetition whose minimal period is below the
+#   block threshold, a same-phase window start is retained exactly when it is
+#   at least MIN_BLOCK_LINES normalized lines after the previously kept
+#   same-phase start; closer same-phase starts collapse to the phase
+#   representative (review R4.F1)
+# scenario: Scenario: Same-phase windows separated by the block threshold stay pairable (R4.F1)
+#   Given a document whose minimal period is below the block threshold and whose same-phase window starts are at least the threshold apart
+#   When the maintainer enumerates the canonical window starts
+#   Then every same-phase start separated by at least the threshold from the previously kept one is retained
+#   And same-phase starts closer than the threshold collapse to the phase representative
+def test_periodic_row_keeps_phase_windows_min_block_lines_apart():
+    assert dc._canonical_window_starts(ROW * 4) == [0, 1, 2, 6]
+    assert dc._canonical_window_starts(ALPHA_BETA * 6) == [0, 1, 6]
 
 
-# claim: issue-125-EXT-7/E2/test_repeated_row_run_doubled_collapses_to_one_region_per_phase
-# claim text: doubling a repeated region's length leaves both the phase-class
-#   representatives and the reported candidate count unchanged
-# scenario: Scenario: a repeated multi-line row collapses to one representative window per phase class
-#   Given a scanned file made of one repeated multi-line row
-#   When the maintainer runs the checker
-#   Then the repeated region yields at most one representative window per phase class (start mod row length)
-#   And doubling the number of rows leaves the reported candidate count unchanged
-def test_repeated_row_run_doubled_collapses_to_one_region_per_phase(tmp_path):
-    def candidates_for(root, reps):
-        root.mkdir()
-        texts = ROW * reps
-        a = write_file(root, "a.txt", texts)
-        b = write_file(root, "b.txt", texts + ["# b marker line"])
-        return dc.scan_files([a, b]).candidates
-
-    doubled = candidates_for(tmp_path / "doubled", 8)
-    small = candidates_for(tmp_path / "small", 4)
-    assert dc._canonical_window_starts(ROW * 8) == [0, 1, 2]
-    assert len(small) == len(doubled) == 1
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_period2_disjoint_copies_reported_in_file_set
+# claim text: a file whose lines form a period-2 repetition reports its two
+#   disjoint 6-line copies as one candidate naming both locations (review
+#   R4.F1)
+# scenario: Scenario: Period-2 disjoint copies are reported in the file set (R4.F1)
+#   Given a scanned file made of ["alpha", "beta"] * 6, whose lines 1-6 and 7-12 are disjoint copies of one 6-normalized-line block
+#   When the maintainer runs the checker with --files
+#   Then one duplicated block is reported naming both locations with line ranges
+def test_period2_disjoint_copies_reported_in_file_set(tmp_path):
+    a = write_file(tmp_path, "a.txt", ALPHA_BETA * 6)
+    report = dc.scan_files([a])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(ALPHA_BETA * 3)
+    assert locs(candidate) == [(a, 1, 6), (a, 7, 12)]
 
 
-# claim: issue-125-EXT-7/E2/test_repeated_row_run_external_duplicate_stays_reported
-# claim text: an external duplicate aligned to a kept phase still yields a
-#   candidate naming both locations after the periodic collapse
-# scenario: Scenario: an external duplicate aligned to a kept phase is still reported
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_period2_disjoint_copies_reported_in_one_diff_hunk
+# claim text: one diff hunk adding a period-2 repetition reports its two
+#   disjoint 6-line copies as one candidate naming both added ranges (review
+#   R4.F1)
+# scenario: Scenario: Period-2 disjoint copies are reported within one diff hunk (R4.F1)
+#   Given a diff where one hunk adds ["alpha", "beta"] * 6
+#   When the maintainer runs the checker with --diff
+#   Then the two disjoint added copies are reported as one candidate naming both added ranges
+def test_period2_disjoint_copies_reported_in_one_diff_hunk(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "added.py").write_text(render(ALPHA_BETA * 6), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(ALPHA_BETA * 3)
+    assert locs(candidate) == [("added.py", 1, 6), ("added.py", 7, 12)]
+
+
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_period2_base_locations_survive_periodic_copies
+# claim text: a base file made of a period-2 repetition keeps both of its
+#   disjoint 6-line copy locations in the report when a change adds the same
+#   shape (review R4.F1)
+# scenario: Scenario: Period-2 base-side locations survive periodic copies (R4.F1)
+#   Given a base file made of ["alpha", "beta"] * 6 and a change adding the same shape
+#   When the maintainer runs the checker with --diff
+#   Then every base-side location of the periodic copies is reported
+def test_period2_base_locations_survive_periodic_copies(tmp_path):
+    repo = make_repo(tmp_path, {"base.py": ALPHA_BETA * 6})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "added.py").write_text(render(ALPHA_BETA * 6), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 2
+    base_locs = {
+        (path, start, end)
+        for path, start, end, label in
+        (t for c in report.candidates for t in tagged(c))
+        if label == " (base)"
+    }
+    assert ("base.py", 1, 6) in base_locs
+    assert ("base.py", 7, 12) in base_locs
+
+
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_period3_disjoint_copies_reported_in_file_set
+# claim text: a file made of one three-line row repeated four times reports
+#   its two disjoint 6-line copies as one candidate naming both locations
+#   (review R4.F1)
+# scenario: Scenario: Period-3 disjoint copies are reported in the file set (R4.F1)
+#   Given a scanned file made of one three-line row repeated four times, whose lines 1-6 and 7-12 are disjoint copies of one 6-normalized-line block
+#   When the maintainer runs the checker with --files
+#   Then one duplicated block is reported naming both locations with line ranges
+def test_period3_disjoint_copies_reported_in_file_set(tmp_path):
+    a = write_file(tmp_path, "a.txt", ROW * 4)
+    report = dc.scan_files([a])
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(ROW * 2)
+    assert locs(candidate) == [(a, 1, 6), (a, 7, 12)]
+
+
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_period3_disjoint_copies_reported_in_one_diff_hunk
+# claim text: one diff hunk adding one three-line row repeated four times
+#   reports its two disjoint 6-line copies as one candidate naming both added
+#   ranges (review R4.F1)
+# scenario: Scenario: Period-3 disjoint copies are reported within one diff hunk (R4.F1)
+#   Given a diff where one hunk adds one three-line row repeated four times
+#   When the maintainer runs the checker with --diff
+#   Then the two disjoint added copies are reported as one candidate naming both added ranges
+def test_period3_disjoint_copies_reported_in_one_diff_hunk(tmp_path):
+    repo = make_repo(tmp_path, {"base_lib.py": ["# base library"]})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "added.py").write_text(render(ROW * 4), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 1
+    (candidate,) = report.candidates
+    assert candidate.lines == tuple(ROW * 2)
+    assert locs(candidate) == [("added.py", 1, 6), ("added.py", 7, 12)]
+
+
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_period3_base_locations_survive_periodic_copies
+# claim text: a base file made of one three-line row repeated four times
+#   keeps both of its disjoint 6-line copy locations in the report when a
+#   change adds the same shape (review R4.F1)
+# scenario: Scenario: Period-3 base-side locations survive periodic copies (R4.F1)
+#   Given a base file made of one three-line row repeated four times and a change adding the same shape
+#   When the maintainer runs the checker with --diff
+#   Then every base-side location of the periodic copies is reported
+def test_period3_base_locations_survive_periodic_copies(tmp_path):
+    repo = make_repo(tmp_path, {"base.py": ROW * 4})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "added.py").write_text(render(ROW * 4), encoding="utf-8")
+    commit_all(repo, "head")
+    report = dc.scan_diff(base, "HEAD", repo=str(repo))
+    assert len(report.candidates) == 2
+    base_locs = {
+        (path, start, end)
+        for path, start, end, label in
+        (t for c in report.candidates for t in tagged(c))
+        if label == " (base)"
+    }
+    assert ("base.py", 1, 6) in base_locs
+    assert ("base.py", 7, 12) in base_locs
+
+
+# claim: issue-125-PR4:R4.F1/PR4:R4.F1/test_repeated_row_run_external_duplicate_stays_reported
+# claim text: an external duplicate of a periodic repetition still yields a
+#   candidate naming both file locations under the unified same-phase
+#   retention rule (review R4.F1)
+# scenario: Scenario: An external duplicate of a periodic repetition is still reported (R4.F1)
 #   Given a file made of one repeated multi-line row and a second file sharing two rows (6 lines) of it
 #   When the maintainer runs the checker with --files
-#   Then a candidate naming both locations is reported
+#   Then a candidate naming both file locations is reported
 def test_repeated_row_run_external_duplicate_stays_reported(tmp_path):
     a = write_file(tmp_path, "a.txt", ROW * 4)  # 12 lines, period 3
     b = write_file(tmp_path, "b.txt", ROW * 2 + ["# b marker line"])
@@ -837,7 +949,45 @@ def test_repeated_row_run_external_duplicate_stays_reported(tmp_path):
     assert len(report.candidates) == 1
     (candidate,) = report.candidates
     assert candidate.lines == tuple(ROW * 2)
-    assert [loc.path for loc in candidate.locations] == [a, b]
+    assert locs(candidate) == [(a, 1, 6), (a, 7, 12), (b, 1, 6)]
+
+
+ROW6 = [f"row {i} padded line" for i in range(1, 7)]
+
+
+# Regression pin for review R4.F2: the pairing loop breaks each entry's scan
+# at the first successful bond, so an adjacent large-period repetition cannot
+# drive all-pairs enumeration over every repeated window.
+# claim: issue-125-PR4:R4.F2/PR4:R4.F2/test_adjacent_period6_row_scan_bounded
+# claim text: scanning two files where one is a six-line row repeated many
+#   times and the other is the same plus one marker line reports at most one
+#   candidate per repetition and performs bounded pairing work, not an
+#   all-pairs enumeration over every repeated window (review R4.F2)
+# scenario: Scenario: Adjacent period-6 repeated rows stay bounded (R4.F2)
+#   Given two scanned files where one is a six-line row repeated many times and the other is the same plus one marker line
+#   When the maintainer runs the checker with --files
+#   Then the report holds at most one candidate per repetition (no report flood)
+#   And the pairing performs bounded work, not an all-pairs enumeration over every repeated window
+def test_adjacent_period6_row_scan_bounded(tmp_path):
+    calls = [0]
+    original = dc._extend_match
+
+    def counting(*args, **kwargs):
+        calls[0] += 1
+        return original(*args, **kwargs)
+
+    dc._extend_match = counting
+    try:
+        a = write_file(tmp_path, "a.txt", ROW6 * 24)
+        b = write_file(tmp_path, "b.txt", ROW6 * 24 + ["# b marker line"])
+        report = dc.scan_files([a, b])
+    finally:
+        dc._extend_match = original
+
+    assert len(report.candidates) <= 24  # at most one candidate per repetition
+    # break-on-first-bond work bound; full all-pairs enumeration needs
+    # ~11x more pair extensions on this shape (measured 6303 vs 2472)
+    assert calls[0] <= 5 * 24 * 24
 
 
 if __name__ == "__main__":
