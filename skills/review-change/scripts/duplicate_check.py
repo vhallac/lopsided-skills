@@ -618,7 +618,9 @@ def _read_exactly(stream, count: int) -> bytes:
 
 def _iter_base_blobs(base: str, repo: str) -> Iterator[tuple[str, bytes]]:
     """Yield (path, raw bytes) of every blob in the base tree, streamed once."""
-    listing = _run_git_bytes(repo, ["ls-tree", "-r", "-z", base])
+    listing = _run_git_bytes(
+        repo, ["ls-tree", "-r", "-z", "--end-of-options", base]
+    )
     entries: list[tuple[str, str]] = []
     for record in listing.split(b"\0"):
         if not record:
@@ -663,7 +665,13 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
     GitError -- the internal-error path. Base-side probes deduplicate maximal
     bonds, and exact-repeat report families retain bounded representatives.
     """
-    diff_args = ["diff", "--unified=0", "--no-color", "--no-prefix", base]
+    for revision in (base, head):
+        if revision is not None and revision.startswith("-"):
+            raise GitError(f"invalid revision: {revision}")
+    diff_args = [
+        "diff", "--unified=0", "--no-color", "--no-prefix",
+        "--end-of-options", base,
+    ]
     if head is not None:
         diff_args.append(head)
     diff_args.append("--")

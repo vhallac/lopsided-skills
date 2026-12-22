@@ -702,6 +702,24 @@ def test_error_bad_revision_is_reported_and_exits_nonzero(tmp_path):
     assert proc.stderr.strip()
 
 
+# claim: issue-125-PR6:R6.F2/PR6:R6.F2/test_option_like_revision_is_rejected_without_side_effects
+# claim text: an option-like --diff revision is rejected through the internal-error
+#   path and cannot create the injected output file
+# scenario: Scenario: Option-like revision is rejected without side effects
+#   Given a repository with a working-tree diff and a writable path outside the repository
+#   When the maintainer runs the checker with --diff=--output=<writable path>
+#   Then the run exits nonzero reporting the invalid revision
+#   And the path does not exist afterward
+def test_option_like_revision_is_rejected_without_side_effects(tmp_path):
+    repo = make_repo(tmp_path, {"a.txt": ["# base"]})
+    (repo / "a.txt").write_text("# base\n# working tree change\n", encoding="utf-8")
+    injected = tmp_path / "injected.txt"
+    proc = run_cli([f"--diff=--output={injected}"], repo)
+    assert proc.returncode == 1
+    assert not injected.exists()
+    assert "invalid revision" in proc.stderr
+
+
 # claim: issue-125-EXT-4/E1/test_error_usage_error_exits_nonzero
 # claim text: a usage error (no scan mode given) exits nonzero via argparse --
 #   the complement of the completed-scan exit-0 contract
