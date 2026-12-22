@@ -25,9 +25,9 @@ linear. Inside a periodic repetition, a same-phase window start is kept
 exactly when it is separated from the previously kept same-phase start by
 at least MIN_BLOCK_LINES normalized lines -- overlapping alignments collapse
 to their phase representative while disjoint copies stay pairable. Pairing
-enumerates candidate pairs but stops each entry's scan at the first
-successful bond; grouping is keyed by block content, so one edge per entry
-collects its location without all-pairs enumeration.
+caches maximal bonds by document pair and relative alignment. A probe contained
+in an already collected bond is redundant; distinct maximal extensions remain
+pairable without resuming all-pairs enumeration.
 """
 
 from __future__ import annotations
@@ -275,17 +275,31 @@ def _group_intra_pairs(
 ) -> None:
     """Match docs against each other (and themselves) into `grouped`.
 
-    Each entry's scan stops at the FIRST successful bond (review R4.F2): a
-    failed candidate -- fingerprint collision or same-doc self-overlap --
-    does not consume the entry, and the scan continues to the next
-    candidate, but one successful edge suffices to collect the entry's
-    location because grouping is keyed by block content. The remaining
-    all-pairs enumeration is redundant work; dropping it bounds the pairing
-    cost for adjacent large-period repetitions.
+    A successful bond is cached by document pair and relative alignment. If a
+    later probe's two windows lie inside that bond at the same alignment, its
+    maximal extension and locations are identical, so the probe is skipped.
+    Other probes continue, preserving every distinct maximal block and location
+    without resuming all-pairs enumeration (review R5.F1).
     """
+    # Each cache value is (location_a, location_b) for a maximal bond. Original
+    # line ranges let us recognize contained probes without another doc index.
+    bonds: dict[tuple[int, int, int], list[tuple[Location, Location]]] = {}
     for entries in index.values():
         for i, (doc_a, start_a) in enumerate(entries):
             for doc_b, start_b in entries[i + 1:]:
+                key = (doc_a, doc_b, start_a - start_b)
+                line_a = docs[doc_a].provenance[start_a]
+                end_line_a = docs[doc_a].provenance[start_a + MIN_BLOCK_LINES - 1]
+                line_b = docs[doc_b].provenance[start_b]
+                end_line_b = docs[doc_b].provenance[start_b + MIN_BLOCK_LINES - 1]
+                if any(
+                    old_a.start_line <= line_a
+                    and end_line_a <= old_a.end_line
+                    and old_b.start_line <= line_b
+                    and end_line_b <= old_b.end_line
+                    for old_a, old_b in bonds.get(key, ())
+                ):
+                    continue
                 match = _extend_match(
                     docs[doc_a], start_a, docs[doc_b], start_b, same_doc=(doc_a == doc_b)
                 )
@@ -293,7 +307,7 @@ def _group_intra_pairs(
                     continue
                 block, loc_a, loc_b = match
                 grouped.setdefault(block, set()).update((loc_a, loc_b))
-                break  # first bond ends this entry's scan (R4.F2)
+                bonds.setdefault(key, []).append((loc_a, loc_b))
 
 
 def _sorted_candidates(grouped: dict[tuple[str, ...], set[Location]]) -> list[Candidate]:

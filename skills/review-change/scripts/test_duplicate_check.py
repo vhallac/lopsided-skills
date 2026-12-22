@@ -963,9 +963,9 @@ def test_repeated_row_run_external_duplicate_stays_reported(tmp_path):
 ROW6 = [f"row {i} padded line" for i in range(1, 7)]
 
 
-# Regression pin for review R4.F2: the pairing loop breaks each entry's scan
-# at the first successful bond, so an adjacent large-period repetition cannot
-# drive all-pairs enumeration over every repeated window.
+# Regression pin for review R4.F2: redundant maximal bonds are deduplicated,
+# so an adjacent large-period repetition cannot drive all-pairs enumeration
+# over every repeated window.
 # claim: issue-125-PR4:R4.F2/PR4:R4.F2/test_adjacent_period6_row_scan_bounded
 # claim text: scanning two files where one is a six-line row repeated many
 #   times and the other is the same plus one marker line reports at most one
@@ -993,9 +993,35 @@ def test_adjacent_period6_row_scan_bounded(tmp_path):
         dc._extend_match = original
 
     assert len(report.candidates) <= 24  # at most one candidate per repetition
-    # break-on-first-bond work bound; full all-pairs enumeration needs
-    # ~11x more pair extensions on this shape (measured 6303 vs 2472)
+    # bounded bond-deduplication work; full all-pairs enumeration needs
+    # ~11x more pair extensions on this shape
     assert calls[0] <= 5 * 24 * 24
+
+
+# claim: issue-125-PR5:R5.F1/PR5:R5.F1/test_maximal_block_outcomes_survive_pairing
+# claim text: three files share a six-line core, while only A and B share a longer suffix; pairing must retain both distinct maximal blocks and every location
+# scenario: Scenario: Core candidate keeps all three locations (R5.F1)
+#   Given three files sharing a six-line core where only A and B share a longer suffix
+#   When the maintainer runs the checker with --files
+#   Then the six-line core candidate names all three files
+#   And the longer A/B candidate is still reported
+def test_maximal_block_outcomes_survive_pairing(tmp_path):
+    core = [f"core line {i} padded" for i in range(6)]
+    shared_suffix = ["shared suffix one padded", "shared suffix two padded"]
+    a = write_file(tmp_path, "a.txt", core + shared_suffix + ["a tail padded"])
+    b = write_file(tmp_path, "b.txt", core + shared_suffix + ["b tail padded"])
+    c = write_file(
+        tmp_path, "c.txt", core + ["c tail one padded", "c tail two padded"]
+    )
+
+    report = dc.scan_files([a, b, c])
+
+    assert len(report.candidates) == 2
+    by_lines = {candidate.lines: candidate for candidate in report.candidates}
+    core_candidate = by_lines[tuple(core)]
+    assert locs(core_candidate) == [(a, 1, 6), (b, 1, 6), (c, 1, 6)]
+    longer_candidate = by_lines[tuple(core + shared_suffix)]
+    assert locs(longer_candidate) == [(a, 1, 8), (b, 1, 8)]
 
 
 if __name__ == "__main__":
