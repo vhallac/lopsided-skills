@@ -1,6 +1,10 @@
 # 019 — Shared material between skills is registered and drift-guarded
 
-**Status:** accepted (amended 2026-12-20)
+**Status:** accepted (amended 2026-12-20, amended 2026-12-23)
+
+**Amendment (2026-12-23):** corrected stale authority references: decision
+018 governs script self-containment and relative paths; decision 017 is cited
+only for contract-authoring and drift-checking lineage.
 
 ## Context
 
@@ -8,7 +12,7 @@ Issue #123: some material is genuinely shared between skills — a script
 carried by two skills (`scripts/rounds.py` in `publish-review` and
 `review-change`), a markdown fragment that must stay verbatim-identical
 across carriers, or a pointer-style reference to another skill. Decision
-017 established self-containment for scripts: each carrier ships its own
+018 established self-containment for scripts: each carrier ships its own
 copy, duplication accepted, an ad-hoc lint compared the `test_rounds.py`
 copies. That guarded exactly one known case. Nothing recorded which other
 items were shared intentionally, what counted as shared material, or how
@@ -22,7 +26,7 @@ names every such item and its disposition.
   duplicated into each carrier; carriers never cross-reference each other's
   copies. A dedicated shared *reference* skill (a skill whose only purpose
   is to hold common text) is declined: it would make every consumer depend
-  on a third skill and violate the very self-containment 017 protects.
+  on a third skill and violate the very self-containment 018 protects.
   Light references to other skills remain allowed (AGENTS.md).
 - **An external registry names the shared material.**
   `tests/shared-material.json` lists each shared item with an id, kind,
@@ -42,15 +46,16 @@ names every such item and its disposition.
   gate: this repo has no CI workflow, the command itself is the gate.
 - **The kinds are exhaustive.** Each entry is `reference`, `script`, or
   `fragment`. Introducing a fourth kind requires a new decision.
-- **Extends 017, supersedes nothing.** 017's rationale (self-containment,
-  no cross-skill references) applies unchanged and is tightened: a
-  reference between skills states a dependency, nothing else; its
-  script-specific rule generalizes: *all* shared material is duplicated into each carrier, not
+- **Extends 017, supersedes nothing.** 017's contract-authoring and
+  drift-checking approach applies unchanged. 018's self-containment and
+  no-cross-skill-references rationale is tightened: a reference between
+  skills states a dependency, nothing else; its script-specific rule
+  generalizes: *all* shared material is duplicated into each carrier, not
   just scripts. Affected decisions: 007 (skill-file shape — the fragments
   and pointers stay inside ordinary instruction files), 010 (claim-record
   location — `scripts/test_rounds.py` is deliberately unregistered because
   its claim block is scoped per skill and committed claim ids are stable),
-  017 (extended as above).
+  017 (extended as above), and 018 (self-containment authority).
 
 ## Consequences
 
