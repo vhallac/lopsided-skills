@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from bisect import bisect_left, bisect_right
 import hashlib
 import re
 import subprocess
@@ -46,6 +47,7 @@ MIN_BLOCK_LINES = 6
 
 # Deterministic scan-phase work counter; reset and inspected by the scaling gate.
 SCAN_WORK_UNITS = 0
+PAIR_VISITS = 0
 
 _FNV64_OFFSET = 0xCBF29CE484222325
 _FNV64_PRIME = 0x100000001B3
@@ -115,13 +117,13 @@ def _extend_match(
     (`same_doc` true).
     """
     for offset in range(MIN_BLOCK_LINES):
-        if a.texts[start_a + offset] != b.texts[start_b + offset]:
+        if not _scan_lines_equal(a.texts[start_a + offset], b.texts[start_b + offset]):
             return None  # fingerprint collision
     end_a, end_b = start_a + MIN_BLOCK_LINES, start_b + MIN_BLOCK_LINES
-    while end_a < len(a.texts) and end_b < len(b.texts) and a.texts[end_a] == b.texts[end_b]:
+    while end_a < len(a.texts) and end_b < len(b.texts) and _scan_lines_equal(a.texts[end_a], b.texts[end_b]):
         end_a += 1
         end_b += 1
-    while start_a > 0 and start_b > 0 and a.texts[start_a - 1] == b.texts[start_b - 1]:
+    while start_a > 0 and start_b > 0 and _scan_lines_equal(a.texts[start_a - 1], b.texts[start_b - 1]):
         start_a -= 1
         start_b -= 1
     if same_doc and not (end_a <= start_b or end_b <= start_a):
@@ -285,41 +287,369 @@ def _group_intra_pairs(
     index: dict[int, list[tuple[int, int]]],
     grouped: dict[tuple[str, ...], set[Location]],
 ) -> None:
-    """Match docs against each other (and themselves) into `grouped`.
+    """Pair documents with certified periodic-run derivation.
 
-    A successful bond is cached by document pair and relative alignment. If a
-    later probe's two windows lie inside that bond at the same alignment, its
-    maximal extension and locations are identical, so the probe is skipped.
-    Other probes continue, preserving every distinct maximal block and location
-    without resuming all-pairs enumeration (review R5.F1).
+    Positive and negative bonds suppress only contained probes.  A same-document
+    virtual zero-alignment correspondence and real cross-document bonds license
+    O(1) cores inside certified periodic runs; boundary probes always guard
+    maximality and fall back to the real extension when necessary.
     """
-    # Each cache value is (location_a, location_b) for a maximal bond. Original
-    # line ranges let us recognize contained probes without another doc index.
-    bonds: dict[tuple[int, int, int], list[tuple[Location, Location]]] = {}
+    global PAIR_VISITS
+    s = MIN_BLOCK_LINES
+
+    def location(doc: _Doc, start: int, end: int) -> Location:
+        return Location(doc.path, doc.provenance[start], doc.provenance[end - 1], doc.label)
+
+    def inside(interval: tuple[int, int], start: int, length: int = s) -> bool:
+        return interval[0] <= start and start + length <= interval[1]
+
+    def contains(outer: tuple[int, int], inner: tuple[int, int]) -> bool:
+        return outer[0] <= inner[0] and inner[1] <= outer[1]
+
+    def run_inventory(doc: _Doc) -> list[tuple[int, int, int]]:
+        """Return certified maximal fixed-period runs on normalized lines.
+
+        Small documents are inventoried exhaustively.  For larger documents the
+        period scan is bounded by O(log N); any unlicensed delta safely takes
+        the real path.  Every emitted triple is directly certified by equality
+        checks, and maximality is not needed for derivation soundness.
+        """
+        texts = doc.texts
+        n = len(texts)
+        if n < 2:
+            return []
+        max_period = n // 2 if n <= 512 else min(n // 2, 4 * n.bit_length())
+        result: list[tuple[int, int, int]] = []
+        for period in range(1, max_period + 1):
+            start = None
+            for i in range(n - period):
+                if texts[i] == texts[i + period]:
+                    if start is None:
+                        start = i
+                elif start is not None:
+                    if i - start >= period:
+                        result.append((start, period, i - start + period))
+                    start = None
+            if start is not None and n - period - start >= period:
+                result.append((start, period, n - start))
+        return result
+
+    inventories: dict[int, list[tuple[int, int, int]]] = {}
+    for doc in docs:
+        if id(doc) not in inventories:
+            inventories[id(doc)] = run_inventory(doc)
+
+    positive_by_key: dict[tuple[int, int, int], list[dict]] = {}
+    positive_by_pair: dict[tuple[int, int], list[dict]] = {}
+    negative_by_key: dict[tuple[int, int, int], list[dict]] = {}
+
+    def contained(record: dict, doc_a: _Doc, start_a: int,
+                  doc_b: _Doc, start_b: int) -> bool:
+        line_a = doc_a.provenance[start_a]
+        end_line_a = doc_a.provenance[start_a + s - 1]
+        line_b = doc_b.provenance[start_b]
+        end_line_b = doc_b.provenance[start_b + s - 1]
+        old_a = record["loc_a"]
+        old_b = record["loc_b"]
+        return (
+            old_a.start_line <= line_a and end_line_a <= old_a.end_line
+            and old_b.start_line <= line_b and end_line_b <= old_b.end_line
+        )
+
+    def choose_run(record: dict) -> tuple[int, int, int] | None:
+        d0 = record["d0"]
+        doc = docs[record["doc_b"]]
+        for run in inventories[id(doc)]:
+            start, period, length = run
+            if d0 % period:
+                continue
+            if contains((start, start + length), record["interval_b"]):
+                return run
+        return None
+
+    def emit_match(key, pair, block, loc_a, loc_b, interval_a, interval_b,
+                   start_a, start_b, real):
+        grouped.setdefault(block, set()).update((loc_a, loc_b))
+        record = {
+            "block": block, "loc_a": loc_a, "loc_b": loc_b,
+            "interval_a": interval_a, "interval_b": interval_b,
+            "d0": start_b - start_a, "run": None, "real": real,
+            "doc_a": pair[0], "doc_b": pair[1],
+        }
+        if real and pair[0] != pair[1]:
+            record["run"] = choose_run(record)
+        positive_by_key.setdefault(key, []).append(record)
+        positive_by_pair.setdefault(pair, []).append(record)
+
+    def emit_negative(key, doc_a, doc_b, interval_a, interval_b):
+        negative_by_key.setdefault(key, []).append({
+            "interval_a": interval_a, "interval_b": interval_b,
+            "loc_a": location(doc_a, *interval_a),
+            "loc_b": location(doc_b, *interval_b),
+        })
+
+    def failed_intervals(doc_a, start_a, doc_b, start_b, same_doc):
+        """Recover the final intervals for a real None probe."""
+        for offset in range(s):
+            if not _scan_lines_equal(
+                doc_a.texts[start_a + offset], doc_b.texts[start_b + offset]
+            ):
+                return (start_a, start_a + s), (start_b, start_b + s)
+        end_a, end_b = start_a + s, start_b + s
+        while (
+            end_a < len(doc_a.texts) and end_b < len(doc_b.texts)
+            and _scan_lines_equal(doc_a.texts[end_a], doc_b.texts[end_b])
+        ):
+            end_a += 1
+            end_b += 1
+        while (
+            start_a > 0 and start_b > 0
+            and _scan_lines_equal(doc_a.texts[start_a - 1], doc_b.texts[start_b - 1])
+        ):
+            start_a -= 1
+            start_b -= 1
+        return (start_a, end_a), (start_b, end_b)
+
+    def real_probe(doc_a, start_a, doc_b, start_b):
+        key = (doc_a, doc_b, start_a - start_b)
+        pair = (doc_a, doc_b)
+        match = _extend_match(
+            docs[doc_a], start_a, docs[doc_b], start_b, same_doc=(doc_a == doc_b)
+        )
+        if match is not None:
+            block, loc_a, loc_b = match
+            interval_a = (
+                bisect_left(docs[doc_a].provenance, loc_a.start_line),
+                bisect_right(docs[doc_a].provenance, loc_a.end_line),
+            )
+            interval_b = (
+                bisect_left(docs[doc_b].provenance, loc_b.start_line),
+                bisect_right(docs[doc_b].provenance, loc_b.end_line),
+            )
+            emit_match(key, pair, block, loc_a, loc_b, interval_a, interval_b,
+                       start_a, start_b, True)
+        else:
+            interval_a, interval_b = failed_intervals(
+                docs[doc_a], start_a, docs[doc_b], start_b, doc_a == doc_b
+            )
+            emit_negative(key, docs[doc_a], docs[doc_b], interval_a, interval_b)
+
+    def finish_core(key, pair, doc_a, doc_b, start_a, start_b,
+                    core_start, core_end, same_doc):
+        d = start_b - start_a
+        left_match = (
+            core_start > 0 and core_start + d > 0
+            and _scan_lines_equal(
+                doc_a.texts[core_start - 1], doc_b.texts[core_start + d - 1]
+            )
+        )
+        right_match = (
+            core_end < len(doc_a.texts) and core_end + d < len(doc_b.texts)
+            and _scan_lines_equal(doc_a.texts[core_end], doc_b.texts[core_end + d])
+        )
+        if left_match or right_match:
+            return "fallback"
+        core = (core_start, core_end)
+        shifted = (core_start + d, core_end + d)
+        if core_end - core_start < s:
+            emit_negative(key, doc_a, doc_b, core, shifted)
+            return "recorded"
+        if same_doc and not (core_end <= shifted[0] or shifted[1] <= core_start):
+            emit_negative(key, doc_a, doc_b, core, shifted)
+            return "recorded"
+        block = tuple(doc_a.texts[core_start:core_end])
+        loc_a = location(doc_a, core_start, core_end)
+        loc_b = location(doc_b, shifted[0], shifted[1])
+        emit_match(key, pair, block, loc_a, loc_b, core, shifted,
+                   start_a, start_b, False)
+        return "recorded"
+
+    def derive_same(doc_idx, run, start_a, start_b):
+        doc = docs[doc_idx]
+        run_start, period, run_length = run
+        d = start_b - start_a
+        if d == 0 or d % period:
+            return None
+        interval = (run_start, run_start + run_length)
+        if not inside(interval, start_a) or not inside(interval, start_b):
+            return None
+        core_start = max(interval[0], interval[0] - d)
+        core_end = min(interval[1], interval[1] - d)
+        if core_start >= core_end or not (core_start <= start_a < core_end):
+            return None
+        pair = (doc_idx, doc_idx)
+        return finish_core(
+            (doc_idx, doc_idx, start_a - start_b), pair, doc, doc,
+            start_a, start_b, core_start, core_end, True,
+        )
+
+    def derive_cross(bond, start_a, start_b):
+        if not bond["real"] or bond["run"] is None:
+            return None
+        run_start, period, run_length = bond["run"]
+        run_interval = (run_start, run_start + run_length)
+        d0 = bond["d0"]
+        d = start_b - start_a
+        if d == d0 or (d - d0) % period:
+            return None
+        doc_a = docs[bond["doc_a"]]
+        doc_b = docs[bond["doc_b"]]
+        if not inside(bond["interval_a"], start_a) or not inside(run_interval, start_b):
+            return None
+        core_start = max(
+            bond["interval_a"][0], run_interval[0] - d, run_interval[0] - d0
+        )
+        core_end = min(
+            bond["interval_a"][1], run_interval[1] - d, run_interval[1] - d0
+        )
+        if core_start >= core_end or not (core_start <= start_a < core_end):
+            return None
+        pair = (bond["doc_a"], bond["doc_b"])
+        key = (pair[0], pair[1], start_a - start_b)
+        return finish_core(
+            key, pair, doc_a, doc_b, start_a, start_b,
+            core_start, core_end, False,
+        )
+
+    def probe(doc_a, start_a, doc_b, start_b):
+        global PAIR_VISITS
+        key = (doc_a, doc_b, start_a - start_b)
+        pair = (doc_a, doc_b)
+        if any(contained(record, docs[doc_a], start_a, docs[doc_b], start_b)
+               for record in positive_by_key.get(key, ())):
+            return
+        if any(contained(record, docs[doc_a], start_a, docs[doc_b], start_b)
+               for record in negative_by_key.get(key, ())):
+            return
+        PAIR_VISITS += 1
+        if pair[0] == pair[1]:
+            for run in inventories[id(docs[pair[0]])]:
+                result = derive_same(pair[0], run, start_a, start_b)
+                if result == "fallback":
+                    break
+                if result is not None:
+                    return
+        else:
+            for bond in positive_by_pair.get(pair, ()):
+                result = derive_cross(bond, start_a, start_b)
+                if result == "fallback":
+                    break
+                if result is not None:
+                    return
+        real_probe(doc_a, start_a, doc_b, start_b)
+
+    def ceil_div(value, divisor):
+        return -((-value) // divisor)
+
+    def merge_ranges(ranges):
+        result = []
+        for start, end in sorted(ranges):
+            if result and start <= result[-1][1] + 1:
+                result[-1] = (result[-1][0], max(result[-1][1], end))
+            else:
+                result.append((start, end))
+        return result
+
+    def coverage(key, starts_a, starts_b, diagonal, lower, upper):
+        ranges = []
+        records = list(positive_by_key.get(key, ())) + list(negative_by_key.get(key, ()))
+        for record in records:
+            interval_a = record["interval_a"]
+            interval_b = record["interval_b"]
+            left = max(
+                lower,
+                ceil_div(interval_a[0] - starts_a[0], s),
+                ceil_div(interval_b[0] - starts_b[0], s) - diagonal,
+            )
+            right = min(
+                upper,
+                (interval_a[1] - s - starts_a[0]) // s,
+                (interval_b[1] - s - starts_b[0]) // s - diagonal,
+            )
+            if left <= right:
+                ranges.append((left, right))
+        return merge_ranges(ranges)
+
+    def fast_eligible():
+        required_by_doc = {}
+        for entries in index.values():
+            by_doc = {}
+            for doc, start in entries:
+                by_doc.setdefault(doc, []).append(start)
+            active = [
+                doc for doc, starts in by_doc.items()
+                if len(starts) > 1 or len(by_doc) > 1
+            ]
+            for doc in active:
+                starts = by_doc[doc]
+                required_by_doc.setdefault(doc, []).extend(starts)
+                if any(starts[i + 1] - starts[i] != s for i in range(len(starts) - 1)):
+                    return False
+        for doc_idx, doc in enumerate(docs):
+            if any(doc.provenance[i] != doc.provenance[0] + i
+                   for i in range(len(doc.texts))):
+                return False
+            starts = required_by_doc.get(doc_idx, [])
+            if not starts:
+                continue
+            required = (min(starts), max(starts) + s)
+            if not any(
+                period == s and start <= required[0] and start + length >= required[1]
+                for start, period, length in inventories[id(doc)]
+            ):
+                return False
+        return True
+
+    if not fast_eligible():
+        for entries in index.values():
+            groups = {}
+            for i, (doc_a, start_a) in enumerate(entries):
+                for doc_b, start_b in entries[i + 1:]:
+                    key = (doc_a, doc_b, start_a - start_b)
+                    groups.setdefault(key, []).append((doc_a, start_a, doc_b, start_b))
+            for pairs in groups.values():
+                for doc_a, start_a, doc_b, start_b in pairs:
+                    probe(doc_a, start_a, doc_b, start_b)
+        return
+
     for entries in index.values():
-        for i, (doc_a, start_a) in enumerate(entries):
-            for doc_b, start_b in entries[i + 1:]:
-                key = (doc_a, doc_b, start_a - start_b)
-                line_a = docs[doc_a].provenance[start_a]
-                end_line_a = docs[doc_a].provenance[start_a + MIN_BLOCK_LINES - 1]
-                line_b = docs[doc_b].provenance[start_b]
-                end_line_b = docs[doc_b].provenance[start_b + MIN_BLOCK_LINES - 1]
-                if any(
-                    old_a.start_line <= line_a
-                    and end_line_a <= old_a.end_line
-                    and old_b.start_line <= line_b
-                    and end_line_b <= old_b.end_line
-                    for old_a, old_b in bonds.get(key, ())
-                ):
+        by_doc = {}
+        for doc, start in entries:
+            by_doc.setdefault(doc, []).append(start)
+        for doc_a in by_doc:
+            for doc_b in by_doc:
+                if doc_a > doc_b:
                     continue
-                match = _extend_match(
-                    docs[doc_a], start_a, docs[doc_b], start_b, same_doc=(doc_a == doc_b)
-                )
-                if match is None:
-                    continue
-                block, loc_a, loc_b = match
-                grouped.setdefault(block, set()).update((loc_a, loc_b))
-                bonds.setdefault(key, []).append((loc_a, loc_b))
+                starts_a = by_doc[doc_a]
+                starts_b = by_doc[doc_b]
+                diagonals = []
+                if doc_a == doc_b:
+                    for diagonal in range(1, len(starts_a)):
+                        diagonals.append((diagonal, 0, len(starts_a) - diagonal - 1))
+                else:
+                    for diagonal in range(-len(starts_b) + 1, len(starts_a)):
+                        lower = max(0, -diagonal)
+                        upper = min(len(starts_a) - 1, len(starts_b) - 1 - diagonal)
+                        if lower <= upper:
+                            diagonals.append((diagonal, lower, upper))
+                    diagonals.sort(
+                        key=lambda item: abs((starts_b[0] - starts_a[0]) + item[0] * s)
+                    )
+                for diagonal, lower, upper in diagonals:
+                    key = (doc_a, doc_b, starts_a[lower] - starts_b[lower + diagonal])
+                    position = lower
+                    while position <= upper:
+                        covered = coverage(key, starts_a, starts_b, diagonal, lower, upper)
+                        skipped = False
+                        for left, right in covered:
+                            if left <= position <= right:
+                                position = right + 1
+                                skipped = True
+                                break
+                        if skipped:
+                            continue
+                        probe(doc_a, starts_a[position], doc_b, starts_b[position + diagonal])
+                        position += 1
 
 
 def _sorted_candidates(grouped: dict[tuple[str, ...], set[Location]]) -> list[Candidate]:

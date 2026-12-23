@@ -1014,6 +1014,124 @@ def test_adjacent_period6_row_scan_bounded(tmp_path):
     assert calls[0] <= 5 * 24 * 24
 
 
+def head_grouped(docs, index):
+    """Independent head-401c5d7 all-pairs oracle for differential tests."""
+    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    try:
+        grouped = {}
+        bonds = {}
+        for entries in index.values():
+            for i, (doc_a, start_a) in enumerate(entries):
+                for doc_b, start_b in entries[i + 1:]:
+                    key = (doc_a, doc_b, start_a - start_b)
+                    line_a = docs[doc_a].provenance[start_a]
+                    end_line_a = docs[doc_a].provenance[start_a + dc.MIN_BLOCK_LINES - 1]
+                    line_b = docs[doc_b].provenance[start_b]
+                    end_line_b = docs[doc_b].provenance[start_b + dc.MIN_BLOCK_LINES - 1]
+                    if any(
+                        old_a.start_line <= line_a and end_line_a <= old_a.end_line
+                        and old_b.start_line <= line_b and end_line_b <= old_b.end_line
+                        for old_a, old_b in bonds.get(key, ())
+                    ):
+                        continue
+                    match = dc._extend_match(
+                        docs[doc_a], start_a, docs[doc_b], start_b,
+                        same_doc=(doc_a == doc_b),
+                    )
+                    if match is None:
+                        continue
+                    block, loc_a, loc_b = match
+                    grouped.setdefault(block, set()).update((loc_a, loc_b))
+                    bonds.setdefault(key, []).append((loc_a, loc_b))
+        return grouped
+    finally:
+        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+
+
+def counted_intra_scan(repetitions):
+    docs = [
+        dc._doc_from_lines("a", ROW6 * repetitions),
+        dc._doc_from_lines("b", ROW6 * repetitions + ["# b marker line"]),
+    ]
+    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    dc.PAIR_VISITS = 0
+    dc.SCAN_WORK_UNITS = 0
+    try:
+        index = dc._build_index(docs)
+        actual = {}
+        dc._group_intra_pairs(docs, index, actual)
+        visits, work = dc.PAIR_VISITS, dc.SCAN_WORK_UNITS
+    finally:
+        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+    reference = head_grouped(docs, index)
+    return (
+        visits, work, dc._sorted_candidates(actual), dc._sorted_candidates(reference)
+    )
+
+
+# claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_intra_pairing_work_is_linear
+# claim text: intra-diff pairing over a six-line row repeated N times keeps
+#   probe visits and normalized-line extension comparisons linearly bounded while
+#   preserving the head candidate set
+# scenario: Scenario: Intra pairing work stays linear under repetition (PR6:R6.F1)
+#   Given two files where A repeats a six-line row N times and B repeats the same content plus one marker
+#   When the checker scans the file set for N and for 4N
+#   Then inner-pair visits and normalized-line extension comparisons grow at most linearly with N
+#   And the grouped candidate set is identical to head 071f266
+def test_intra_pairing_work_is_linear():
+    small_visits, small_work, small_actual, small_reference = counted_intra_scan(10)
+    large_visits, large_work, large_actual, large_reference = counted_intra_scan(40)
+
+    assert small_actual == small_reference
+    assert large_actual == large_reference
+    assert 0 < small_visits < large_visits
+    assert 0 < small_work < large_work
+    assert small_visits <= 10 * 10
+    assert large_visits <= 10 * 40
+    assert large_visits <= 6 * small_visits
+    assert small_work <= 200 * 10
+    assert large_work <= 200 * 40
+    assert large_work <= 6 * small_work
+    assert len(small_actual) == 10
+    assert len(large_actual) == 40
+    assert sorted(len(c.lines) for c in small_actual) == list(range(6, 61, 6))
+    assert sorted(len(c.lines) for c in large_actual) == list(range(6, 241, 6))
+
+
+# claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_disjoint_alignment_pairing_work_preserves_locations
+# claim text: disjoint repeated-block pairs at one relative alignment retain
+#   every maximal block and occurrence location, while overlapping same-document
+#   targets retain the head None outcome without a candidate
+# scenario: Scenario: Disjoint alignment pairs retain every location (PR6:R6.F1)
+#   Given two documents with repeated six-line rows and disjoint pairs at alignment -9
+#   And one document with overlapping same-document targets
+#   When the checker scans the documents
+#   Then both disjoint pairs and every occurrence location remain present
+#   And overlapping same-document targets emit the head None outcome without a candidate
+def test_disjoint_alignment_pairing_work_preserves_locations():
+    row = [f"row line {i} padded" for i in range(6)]
+    other = [f"other line {i} padded" for i in range(6)]
+    a = row + ["tail c padded"] + row + ["tail d padded"] + row
+    b = (
+        other + ["tail d padded", "tail d padded", "sep a padded"]
+        + row + ["sep a padded"] + row + ["tail c padded"] + other
+    )
+    candidates = dc.find_candidates([("0", render(a)), ("1", render(b))])
+    (row_candidate,) = [candidate for candidate in candidates if candidate.lines == tuple(row)]
+    assert locs(row_candidate) == [
+        ("0", 1, 6), ("0", 8, 13), ("0", 15, 20),
+        ("1", 10, 15), ("1", 17, 22),
+    ]
+
+    single_docs = [dc._doc_from_lines("single", row * 4)]
+    single_index = dc._build_index(single_docs)
+    single_actual = {}
+    dc._group_intra_pairs(single_docs, single_index, single_actual)
+    assert dc._sorted_candidates(single_actual) == dc._sorted_candidates(
+        head_grouped(single_docs, single_index)
+    )
+
+
 # claim: issue-125-PR5:R5.F1/PR5:R5.F1/test_maximal_block_outcomes_survive_pairing
 # claim text: three files share a six-line core, while only A and B share a longer suffix; pairing must retain both distinct maximal blocks and every location
 # scenario: Scenario: Core candidate keeps all three locations (R5.F1)
