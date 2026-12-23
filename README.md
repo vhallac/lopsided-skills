@@ -56,6 +56,7 @@ mailbox reply --id r1 --worker w1 --status DONE --report "..."
 mailbox consume --id r1 --requester q1  # exactly-once delivery of the reply
 mailbox list [--pending]              # discover requests (pending = no outcome)
 mailbox show --id r1                  # full record, JSON
+mailbox watch --id r1 [--timeout 5000] # internal read-only watch; reply or deadline
 mailbox pause --id r1                 # hold delivery (settable by any client)
 mailbox resume --id r1
 mailbox rebind --id r1 --requester q2 # explicit requester rebind
@@ -87,7 +88,12 @@ Delivery semantics:
   only through an explicit worker rebind (`rebind --worker`).
 
 Exit codes: `0` success, `2` usage error, `3` rejected (semantic refusal),
-`4` not found.
+`4` not found, and `5` watch-only timeout for the internal `mailbox watch`
+command. `agent_wait` maps that timeout to its non-consuming timeout result.
+
+`mailbox watch` is read-only: it returns an existing reply immediately or
+watches the exact request record with directory `fs.watch` and an approximately
+two-second reload fallback. It does not consume or mutate the request.
 
 pi extension integration (the mailbox as a pi extension tool) is issue #42 and
 intentionally out of scope here.
@@ -119,7 +125,7 @@ Tools:
 | Tool | What it does |
 |---|---|
 | `agent_request` | Register + dispatch a request to a worker pane; returns a `requestId` immediately with a reply obligation. Unknown or unbound worker panes are rejected before any store mutation. |
-| `agent_wait` | Block until the reply for a `requestId` is available (bounded poll loop in the extension — no LLM rounds consumed), or return "no outcome yet" on timeout without consuming the reply. |
+| `agent_wait` | Block through an initial `mailbox show`, one internal `mailbox watch` child for the remaining deadline, and a final `show` re-probe (no recurring spawn-polling or LLM rounds); return the outcome through the existing consume path, or return a timeout/cancellation without consuming the reply. |
 | `agent_reply` | Worker side: submit a `status` (`DONE`, `NEEDS_INPUT`, `BLOCKED`, `FAILED`) and `report` for a dispatched `requestId`. Replies from an identity other than the dispatched worker are rejected. |
 | `agent_rebind` | After a pane restart, bind the pane's pending requests from the old session identity to the replacement session — both as requester (requests the pane sent) and as worker (requests dispatched to it, so the replacement can reply). |
 

@@ -13,9 +13,10 @@ extension-only state (the pane → session identity bindings) lives.
 - **Subprocess, not reimplementation.** Every tool (`agent_request`,
   `agent_wait`, `agent_reply`, `agent_rebind`, `agent_list`, `agent_pause`,
   `agent_resume`, `agent_cancel`) shells out to `mailbox` (decision 011's
-  bin) and maps its exit vocabulary (0/2/3/4) onto tool errors. The mailbox
-  CLI surface is consumed, not changed — one implementation of the store
-  semantics, no drift.
+  bin) and maps its exit vocabulary (0/2/3/4, plus watch-only 5 under
+  amendment 020) onto tool errors. The existing mailbox CLI surface remains
+  the integration boundary; decision 020 adds only the internal watch command,
+  with no in-process store reimplementation.
 - **Identity bindings live at `<MAILBOX_DIR>/ext/session-identities.json`.**
   The namespace subdirectory keeps extension state out of the store root, so
   the CLI never sees it as request state. Pane name source is `AGENT_PANE`;
@@ -28,10 +29,11 @@ extension-only state (the pane → session identity bindings) lives.
   unset) so a root pane in the herdr-app / hc desktop client — which sets
   only `HC_TERMINAL_ID` — can bind its own identity, matching the manager
   resolution the driver prompts already use.
-- **Blocking waits are extension-internal.** `agent_wait` is a bounded
-  subprocess poll loop on `mailbox show` (read-only) — never an LLM round —
-  and consumes via `mailbox consume`, inheriting exactly-once (decision 012
-  error handling, 013 locking unchanged).
+- **Blocking waits are extension-internal.** `agent_wait` is the initial-`show`,
+  one-watcher, final-`show` sequence specified by amendment 020 — never an LLM
+  round or recurring spawn-polling — and consumes via `mailbox consume`,
+  inheriting exactly-once (decision 012 error handling and 013 locking
+  unchanged).
 - **Failed dispatch self-cancels.** A dispatch failure after a successful
   register triggers `mailbox cancel` (decision 014: cancel is terminal) so no
   half-dispatched register survives.

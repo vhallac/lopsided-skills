@@ -47,15 +47,6 @@ async function setup() {
  *     Then the wait returns the outcome carrying exactly that status and report
  */
 /**
- * claim: issue-144-SC-2/SC-2/reply-during-blocked-wait
- * claim text: a blocked wait returns the outcome when a reply is persisted
- * scenario: Scenario: Reply during a blocked wait is consumed and returned
- *   Given a dispatched request with no outcome persisted
- *   When the wait is blocked and a reply persists before the deadline
- *   Then the wait returns that outcome
- *   And the outcome is consumed exactly once
- */
-/**
  * claim: issue-144-SC-3/SC-3/reply-during-blocked-wait
  * claim text: a pending wait remains blocked until a reply or deadline
  * scenario: Scenario: Reply during a blocked wait is consumed and returned
@@ -139,6 +130,14 @@ test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", 
  *   scenario: Given B replied before A called agent_wait
  *     When A calls agent_wait(requestId, timeout)
  *     Then the wait returns immediately with the already-persisted outcome
+ */
+/**
+ * claim: issue-144-SC-2/SC-2/outcome-persisted-before-wait
+ * claim text: checks whether the outcome is already persisted; the outcome is returned
+ * scenario: Scenario: Already persisted outcome returns without blocking
+ *   Given a request whose outcome is already persisted
+ *   When a wait starts for that request
+ *   Then the outcome is returned immediately without blocking
  */
 /**
  * claim: issue-144-EXT-2/EXT-2/outcome-persisted-before-wait

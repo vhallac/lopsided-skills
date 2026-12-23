@@ -65,24 +65,6 @@ test("EXT-3/EXT-3a: worker settle without reply resolves the pending wait with '
   assert.match(result.reply.report, /stopped without a result/);
 });
 
-/**
- * claim: issue-144-SC-3/SC-3/blocked-settle
- * claim text: a pending wait remains blocked until a reply or deadline
- * scenario: Scenario: Reply during a blocked wait is consumed and returned
- *   Given a dispatched request with no outcome persisted
- *   When the wait is blocked and a reply persists before the deadline
- *   Then the wait returns that outcome
- *   And the outcome is consumed exactly once
- */
-/**
- * claim: issue-144-SC-4/SC-4/blocked-settle
- * claim text: the persisted reply is consumed and returned through agent_wait
- * scenario: Scenario: Reply during a blocked wait is consumed and returned
- *   Given a dispatched request with no outcome persisted
- *   When the wait is blocked and a reply persists before the deadline
- *   Then the wait returns that outcome
- *   And the outcome is consumed exactly once
- */
 test("EXT-3/EXT-3a: a wait already blocked when the worker settles resolves on the settle sweep", async () => {
   const { mailboxDir, requestId } = await setup();
 

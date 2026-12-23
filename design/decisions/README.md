@@ -3,15 +3,15 @@
 Each index line carries the decision's latest amendment date, updated in the
 same commit as the amending change (precedent: `e65003e`).
 
-020 — blocking-mailbox-watch — proposed
+020 — blocking-mailbox-watch — accepted
 019 — shared-material-registry — accepted (amended 2026-12-19)
 018 — skill-script-relative-paths — accepted
 017 — contract-authoring-plan-work — proposed
-016 — agent-mailbox-extension-architecture — accepted (amended 2026-11-14)
+016 — agent-mailbox-extension-architecture — accepted (amended 2026-12-23)
 015 — offline-review-target — accepted
 014 — cancel-is-terminal — accepted
 013 — mailbox-record-mutation-locking — accepted (amended 2026-11-13)
-012 — mailbox-store-error-handling — accepted
+012 — mailbox-store-error-handling — accepted (amended 2026-12-23)
 011 — mailbox-cli-node-package-bin — accepted (amended 2026-11-13)
 010 — claim-record-location — accepted (amended 2026-12-18)
 009 — language-extractor-dispatch — accepted

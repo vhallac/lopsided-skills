@@ -1,6 +1,6 @@
 # 020 — Blocking mailbox watch uses one internal watcher and a final store re-probe
 
-**Status: proposed**
+**Status: accepted**
 
 ## Context
 
@@ -42,8 +42,8 @@ Decision 020 reconciles those constraints for the internal watch contract.
   is required within 250 ms. Missed-event recovery is separately verified
   against the approximately two-second fallback; 250 ms is not a worst-case
   bound for missed events. Idle watch CPU should be approximately zero and
-  should not grow linearly with blocked panes. The later performance unit
-  records bounded N=1/N=4 evidence rather than a flaky committed timing test.
+  should not grow linearly with blocked panes. Unit-004 records bounded N=1/N=4
+  manual/weak evidence rather than a flaky committed timing test.
 - **Preserved boundaries.** Decision 011's CLI/package boundary, decision
   013's atomic rename and per-request writer locking, and decision 014's
   terminal cancel remain unchanged. Extension state remains namespaced as
@@ -65,5 +65,5 @@ Decision 020 reconciles those constraints for the internal watch contract.
   arrival, empty fallback, unrelated-file filtering, missed-event recovery,
   abort, and the injectable fake-reply/timeout seam.
 - The delivery-probe split is not part of this contract.
-- This record is proposed by unit-001; it does not itself change production
-  code or accept the proposal.
+- Unit-001 proposed this record; unit-004 accepted it after the watch
+  implementation and documentation reconciliation.
