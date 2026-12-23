@@ -661,6 +661,79 @@ def _sorted_candidates(grouped: dict[tuple[str, ...], set[Location]]) -> list[Ca
     return candidates
 
 
+def _collapse_file_set_candidates(candidates: list[Candidate]) -> list[Candidate]:
+    """Collapse exact-repeat reports per disjoint covered block.
+
+    Location intervals, rather than alignment keys or whole candidates, define
+    components.  A candidate spanning disjoint regions therefore contributes
+    its locations to each region independently.  Larger components retain the
+    shortest and longest blocks, with all component locations unioned into the
+    longest representative; smaller families remain unchanged.
+    """
+    families: dict[tuple[str, ...], list[Candidate]] = {}
+    for candidate in candidates:
+        unit = _exact_repeat_unit(candidate.lines)
+        families.setdefault(unit if unit is not None else candidate.lines, []).append(candidate)
+
+    collapsed: list[Candidate] = []
+    for family in families.values():
+        if len(family) < 3:
+            collapsed.extend(family)
+            continue
+        by_path: dict[str, list[tuple[int, int, int, Location]]] = {}
+        for index, candidate in enumerate(family):
+            for location in candidate.locations:
+                by_path.setdefault(location.path, []).append(
+                    (location.start_line, location.end_line, index, location)
+                )
+        components: list[list[tuple[int, Location]]] = []
+        for records in by_path.values():
+            records.sort(key=lambda record: (record[0], record[1], record[2]))
+            current: list[tuple[int, Location]] = []
+            max_end = -1
+            for start, end, index, location in records:
+                if current and start > max_end:
+                    components.append(current)
+                    current = []
+                    max_end = -1
+                current.append((index, location))
+                max_end = max(max_end, end)
+            if current:
+                components.append(current)
+
+        for component in components:
+            by_candidate: dict[int, set[Location]] = {}
+            for index, location in component:
+                by_candidate.setdefault(index, set()).add(location)
+            if len(by_candidate) < 3:
+                for index, locations in by_candidate.items():
+                    collapsed.append(Candidate(family[index].lines, tuple(sorted(locations))))
+                continue
+            longest = max(
+                by_candidate,
+                key=lambda index: (
+                    len(family[index].lines), family[index].lines, family[index].locations
+                ),
+            )
+            shortest = min(
+                by_candidate,
+                key=lambda index: (
+                    len(family[index].lines), family[index].lines, family[index].locations
+                ),
+            )
+            locations: set[Location] = set()
+            for component_locations in by_candidate.values():
+                locations.update(component_locations)
+            collapsed.append(Candidate(family[longest].lines, tuple(sorted(locations))))
+            if shortest != longest:
+                collapsed.append(
+                    Candidate(family[shortest].lines, tuple(sorted(by_candidate[shortest])))
+                )
+
+    collapsed.sort(key=lambda c: (c.locations, c.lines))
+    return collapsed
+
+
 def find_candidates(documents: Iterable[tuple[str, str]]) -> list[Candidate]:
     """Find duplicated blocks over (path, text) documents.
 
@@ -673,7 +746,7 @@ def find_candidates(documents: Iterable[tuple[str, str]]) -> list[Candidate]:
     index = _build_index(docs)
     grouped: dict[tuple[str, ...], set[Location]] = {}
     _group_intra_pairs(docs, index, grouped)
-    return _sorted_candidates(grouped)
+    return _collapse_file_set_candidates(_sorted_candidates(grouped))
 
 
 PREVIEW_LINES = 3

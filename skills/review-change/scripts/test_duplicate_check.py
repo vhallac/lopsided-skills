@@ -1323,6 +1323,77 @@ def test_base_side_overlapping_same_document_stays_negative():
     )
 
 
+def uncollapsed_fileset_candidates(documents):
+    docs = [dc._doc_from_lines(path, text.splitlines()) for path, text in documents]
+    index = dc._build_index(docs)
+    return dc._sorted_candidates(head_grouped(docs, index))
+
+
+def report_locations(candidates):
+    return {
+        (location.path, location.start_line, location.end_line, location.label)
+        for candidate in candidates
+        for location in candidate.locations
+    }
+
+
+# claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_fileset_report_collapses_exact_repeats_with_all_locations
+# claim text: file-set exact-repeat report collapsing keeps a bounded candidate
+#   count as repetitions double while retaining every occurrence location
+# scenario: Scenario: File-set report stays bounded with every location (PR6:R6.F1)
+#   Given two files where A repeats a six-line row N times and B repeats the same content plus one marker
+#   When the checker scans the file set for N and for 4N
+#   Then the candidate count stays stable across the doubling and every occurrence location remains reported
+def test_fileset_report_collapses_exact_repeats_with_all_locations():
+    small_documents = [
+        ("a", render(ROW6 * 10)),
+        ("b", render(ROW6 * 10 + ["# b marker line"])),
+    ]
+    large_documents = [
+        ("a", render(ROW6 * 40)),
+        ("b", render(ROW6 * 40 + ["# b marker line"])),
+    ]
+    small_actual = dc.find_candidates(small_documents)
+    large_actual = dc.find_candidates(large_documents)
+    small_reference = uncollapsed_fileset_candidates(small_documents)
+    large_reference = uncollapsed_fileset_candidates(large_documents)
+
+    assert len(small_reference) == 10
+    assert len(large_reference) == 40
+    assert len(small_actual) == 4
+    assert len(large_actual) == 4
+    assert sorted(len(c.lines) for c in small_actual) == [6, 6, 60, 60]
+    assert sorted(len(c.lines) for c in large_actual) == [6, 6, 240, 240]
+    assert report_locations(small_actual) == report_locations(small_reference)
+    assert report_locations(large_actual) == report_locations(large_reference)
+
+
+# claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_fileset_report_disjoint_covered_blocks_keep_representatives
+# claim text: exact-repeat collapsing selects representatives per disjoint
+#   covered block and retains every occurrence location
+# scenario: Scenario: File-set disjoint covered blocks retain independent representatives (PR6:R6.F1)
+#   Given two disjoint regions containing nested exact-repeat blocks
+#   When the checker collapses the file-set report
+#   Then each region retains shortest and longest representatives and every location remains present
+def test_fileset_report_disjoint_covered_blocks_keep_representatives():
+    unit = ("alpha padded", "beta padded")
+
+    def candidate(length):
+        return dc.Candidate(
+            unit * (length // 2),
+            tuple(
+                dc.Location(path, start, start + length - 1)
+                for path, start in (("a", 1), ("b", 1), ("a", 101), ("b", 101))
+            ),
+        )
+
+    candidates = [candidate(6), candidate(12), candidate(18)]
+    collapsed = dc._collapse_file_set_candidates(candidates)
+    assert len(collapsed) == 8
+    assert sorted(len(c.lines) for c in collapsed) == [6, 6, 6, 6, 18, 18, 18, 18]
+    assert report_locations(collapsed) == report_locations(candidates)
+
+
 if __name__ == "__main__":
     import pytest
 
