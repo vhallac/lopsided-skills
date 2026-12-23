@@ -1,8 +1,8 @@
-// Behavioral tests for pi-extension unit-004 (agent_wait), mapped to
-// .todo/specs/issue-42.feature. The mailbox CLI is exercised as a real
-// subprocess against a temp store (decision 011 integration boundary).
-// Wait semantics: block without LLM rounds (MS-2), immediate return on an
-// already-persisted outcome (EXT-2a), timeout without consuming (EXT-4c).
+// Behavioral tests for pi-extension agent_wait, mapped to the issue-144
+// feature. The mailbox CLI is exercised as a real subprocess against a temp
+// store (decision 011 integration boundary). Wait semantics: one blocking
+// watcher without LLM rounds (MS-2), immediate return on an already-persisted
+// outcome (EXT-2a), and timeout without consuming (EXT-4c).
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -46,32 +46,81 @@ async function setup() {
  *     When A calls agent_wait and the outcome is observed
  *     Then the wait returns the outcome carrying exactly that status and report
  */
-test("SC-2/2: wait blocks via in-extension poll loop and returns the outcome when B replies", async () => {
+/**
+ * claim: issue-144-SC-2/SC-2/reply-during-blocked-wait
+ * claim text: a blocked wait returns the outcome when a reply is persisted
+ * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ *   Given a dispatched request with no outcome persisted
+ *   When the wait is blocked and a reply persists before the deadline
+ *   Then the wait returns that outcome
+ *   And the outcome is consumed exactly once
+ */
+/**
+ * claim: issue-144-SC-3/SC-3/reply-during-blocked-wait
+ * claim text: a pending wait remains blocked until a reply or deadline
+ * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ *   Given a dispatched request with no outcome persisted
+ *   When the wait is blocked and a reply persists before the deadline
+ *   Then the wait returns that outcome
+ *   And the outcome is consumed exactly once
+ */
+/**
+ * claim: issue-144-SC-4/SC-4/reply-during-blocked-wait
+ * claim text: the persisted reply is consumed and returned through agent_wait
+ * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ *   Given a dispatched request with no outcome persisted
+ *   When the wait is blocked and a reply persists before the deadline
+ *   Then the wait returns that outcome
+ *   And the outcome is consumed exactly once
+ */
+test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", async () => {
   const { mailboxDir, requestId } = await setup();
 
-  // In-extension blocking primitive: bounded subprocess poll loop (sleeps),
-  // never an LLM round. B replies mid-wait; the wait observes it.
-  let polls = 0;
-  const result = await waitForOutcome({
+  let releaseReply;
+  const replyGate = new Promise((resolve) => {
+    releaseReply = resolve;
+  });
+  let notifyWatchStarted;
+  const watchStarted = new Promise((resolve) => {
+    notifyWatchStarted = resolve;
+  });
+  let completed = false;
+  let watchCalls = 0;
+  const waitPromise = waitForOutcome({
     mailboxDir,
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
-    sleepImpl: async () => {
-      polls += 1;
-      if (polls === 2) {
-        await replyOutcome({
-          mailboxDir,
-          requestId,
-          status: "DONE",
-          report: "checks pass, 17/17",
-          workerIdentity: "sess-worker-b",
-        });
-      }
+    blockUntilReplyImpl: async ({ timeoutMs }) => {
+      watchCalls += 1;
+      assert.ok(timeoutMs > 0 && timeoutMs <= 5_000);
+      notifyWatchStarted();
+      await replyGate;
+      await replyOutcome({
+        mailboxDir,
+        requestId,
+        status: "DONE",
+        report: "checks pass, 17/17",
+        workerIdentity: "sess-worker-b",
+      });
+      return { code: 0, stdout: "", stderr: "" };
     },
   });
+  waitPromise.then(
+    () => {
+      completed = true;
+    },
+    () => {
+      completed = true;
+    },
+  );
+  await watchStarted;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(completed, false, "wait must remain blocked until the reply gate opens");
+  releaseReply();
+  const result = await waitPromise;
 
+  assert.equal(watchCalls, 1);
   assert.equal(result.status, "outcome");
   assert.equal(result.reply.status, "DONE");
   assert.equal(result.reply.report, "checks pass, 17/17");
@@ -91,6 +140,14 @@ test("SC-2/2: wait blocks via in-extension poll loop and returns the outcome whe
  *     When A calls agent_wait(requestId, timeout)
  *     Then the wait returns immediately with the already-persisted outcome
  */
+/**
+ * claim: issue-144-EXT-2/EXT-2/outcome-persisted-before-wait
+ * claim text: an outcome that predates the wait returns immediately
+ * scenario: Scenario: Already persisted outcome returns without blocking
+ *   Given a request whose outcome is already persisted
+ *   When a wait starts for that request
+ *   Then the outcome is returned immediately without blocking
+ */
 test("EXT-2/EXT-2a: outcome persisted before the wait returns immediately, first probe", async () => {
   const { mailboxDir, requestId } = await setup();
   await replyOutcome({
@@ -101,21 +158,14 @@ test("EXT-2/EXT-2a: outcome persisted before the wait returns immediately, first
     workerIdentity: "sess-worker-b",
   });
 
-  let probes = 0;
   const result = await waitForOutcome({
     mailboxDir,
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
-    sleepImpl: async () => {
-      probes += 1;
-      assert.fail("EXT-2a: no sleep must occur when the outcome is already persisted");
+    blockUntilReplyImpl: async () => {
+      assert.fail("EXT-2a: no watcher may start when the outcome is already persisted");
     },
-    nowImpl: (() => {
-      let t = 0;
-      return () => (probes === 0 ? t : t);
-    })(),
   });
 
   assert.equal(result.status, "outcome");
@@ -133,17 +183,40 @@ test("EXT-2/EXT-2a: outcome persisted before the wait returns immediately, first
  *     And the request stays pending and a later wait still receives the
  *     outcome
  */
+/**
+ * claim: issue-144-SC-3/SC-3/deadline-without-consume
+ * claim text: a pending wait blocks until a reply or deadline
+ * scenario: Scenario: Deadline returns timeout without consume
+ *   Given a wait is blocked and no outcome is persisted
+ *   When the deadline passes before a reply persists
+ *   Then the caller receives timeout with exit 5 and status "timeout"
+ *   And the request remains pending without being consumed
+ */
+/**
+ * claim: issue-144-EXT-3/EXT-3/deadline-without-consume
+ * claim text: deadline returns timeout without consuming the request
+ * scenario: Scenario: Deadline returns timeout without consume
+ *   Given a wait is blocked and no outcome is persisted
+ *   When the deadline passes before a reply persists
+ *   Then the caller receives timeout with exit 5 and status "timeout"
+ *   And the request remains pending without being consumed
+ */
 test("EXT-4/EXT-4c: timeout returns no-outcome without consuming; a later wait still gets the outcome", async () => {
   const { mailboxDir, requestId } = await setup();
 
+  let watchTimeoutMs;
   const timedOut = await waitForOutcome({
     mailboxDir,
     requestId,
     requesterIdentity: "sess-requester-a",
-    timeoutMs: 60,
-    pollMs: 20,
+    timeoutMs: 5_000,
+    blockUntilReplyImpl: async ({ timeoutMs }) => {
+      watchTimeoutMs = timeoutMs;
+      return { code: 5, stdout: "", stderr: "watch timed out" };
+    },
   });
   assert.equal(timedOut.status, "timeout");
+  assert.ok(watchTimeoutMs > 0 && watchTimeoutMs <= 5_000);
 
   // No consume happened: the record is still undelivered and reply-less.
   let show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
@@ -165,10 +238,61 @@ test("EXT-4/EXT-4c: timeout returns no-outcome without consuming; a later wait s
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
   });
   assert.equal(second.status, "outcome");
   assert.equal(second.reply.report, "late but delivered");
+});
+
+/**
+ * claim: issue-144-EXT-4/EXT-4/abort-during-watch
+ * claim text: aborting a blocked wait leaves the request pending and unconsumed
+ * scenario: Scenario: Cancel a blocked wait
+ *   Given a wait is blocked on a pending request
+ *   When the wait is aborted
+ *   Then the wait returns cancelled
+ *   And the request stays pending and unconsumed
+ */
+test("issue-144 EXT-4: abort during a real watch returns cancelled without consume", async () => {
+  const { mailboxDir, requestId } = await setup();
+  const controller = new AbortController();
+  let notifyWatchStarted;
+  const watchStarted = new Promise((resolve) => {
+    notifyWatchStarted = resolve;
+  });
+  let watchOptions;
+  let watchCalls = 0;
+  const notifyingRunner = (options) => {
+    if (options.args[0] === "watch") {
+      watchCalls += 1;
+      watchOptions = options;
+      notifyWatchStarted();
+    }
+    return runMailbox(options);
+  };
+
+  const waitPromise = waitForOutcome({
+    mailboxDir,
+    requestId,
+    requesterIdentity: "sess-requester-a",
+    timeoutMs: 5_000,
+    signal: controller.signal,
+    runMailbox: notifyingRunner,
+  });
+  await watchStarted;
+  assert.equal(watchOptions.timeoutMs, 0, "watch must exempt the ordinary child timeout");
+  const abortedAt = Date.now();
+  controller.abort();
+  const result = await waitPromise;
+
+  assert.ok(Date.now() - abortedAt < 2_000, "abort must kill the watcher instead of waiting for its deadline");
+  assert.equal(watchCalls, 1);
+  assert.equal(result.status, "cancelled");
+  assert.equal(result.reply, undefined);
+  const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
+  const record = JSON.parse(shown.stdout);
+  assert.equal(record.state, "dispatched");
+  assert.equal(record.reply, null);
+  assert.deepEqual(record.deliveryAttempts, []);
 });
 
 test("wait consumes exactly once: repeated waits on the same delivered outcome are a mailbox no-op", async () => {
@@ -242,7 +366,7 @@ test("resolveRequesterIdentity fails fast for unbound panes", async () => {
  * Claim block (unit-007, R1.F7):
  *   claim id: mailbox-ext-R1.F7/2
  *   claim: waitForOutcome maps a timed-out mailbox child to a WaitError
- *   scenario: When the mailbox child invoked by the wait poll loop times out
+ *   scenario: When the mailbox child invoked by the wait times out
  *     Then waitForOutcome rejects with a WaitError (kind "error"), not a raw
  *     RequestError, and other injected rejections still propagate unchanged
  */

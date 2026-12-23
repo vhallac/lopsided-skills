@@ -26,6 +26,8 @@ export const MAILBOX_CHILD_TIMEOUT_MS = 30_000;
  * Rejects with a RequestError (tagged `.timedOut = true`) if the child exceeds
  * `timeoutMs`; the child is killed and the call aborts (R1.F7).
  * Overridable via `runMailbox` injection in dispatchRequest for unit tests.
+ * An optional AbortSignal kills the child with SIGKILL; timeoutMs: 0 disables
+ * the ordinary per-invocation timeout for long-lived watch children.
  */
 export function runMailbox({
   mailboxDir,
@@ -33,6 +35,7 @@ export function runMailbox({
   nodePath = process.execPath,
   cliPath = MAILBOX_CLI,
   timeoutMs = MAILBOX_CHILD_TIMEOUT_MS,
+  signal,
 }) {
   return new Promise((resolve, reject) => {
     const child = spawn(nodePath, [cliPath, ...args], {
@@ -43,12 +46,17 @@ export function runMailbox({
     let stderr = "";
     let settled = false;
     let timer = null;
+    let onAbort;
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
       fn(value);
     };
+    onAbort = () => child.kill("SIGKILL");
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
     if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
       timer = setTimeout(() => {
         child.kill("SIGKILL");
