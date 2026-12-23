@@ -1,6 +1,6 @@
 # 016 — The agent-mailbox pi extension shells out to the mailbox CLI and keeps its own state namespaced away from the store
 
-**Status:** accepted (amended 2026-11-14)
+**Status:** accepted (amended 2026-11-14); amended (by 020) on 2026-12-23
 
 ## Context
 
@@ -45,3 +45,12 @@ extension-only state (the pane → session identity bindings) lives.
   mailbox stays pull-only per decision 011.
 - A future mailbox implementation in-process must keep the exit vocabulary
   and store layout, or this decision must be revisited.
+
+## Amendment by 020 (issue #144, 2026-12-23)
+
+amended (by 020): `agent_wait` replaces the bounded `mailbox show` poll loop
+with an initial `show`, one internal `mailbox watch` child for the remaining
+deadline, and a final `show` re-probe before the existing consume/error path.
+The subprocess CLI boundary, namespaced extension state, and decisions 011,
+013, and 014 remain unchanged; see decision 020 for watch exit 5 and abort
+semantics.

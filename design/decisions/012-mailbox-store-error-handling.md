@@ -1,6 +1,6 @@
 # 012 — Mailbox CLI store error handling: fail-open discovery, rejected-class corruption
 
-**Status:** accepted
+**Status:** accepted; amended (by 020) on 2026-12-23
 
 ## Context
 
@@ -31,3 +31,10 @@ refusals.
   (4).
 - A corrupt record is deliberately *not* silently deleted; repair remains an
   operator action.
+
+## Amendment by 020 (issue #144, 2026-12-23)
+
+amended (by 020): the internal `mailbox watch` command adds exit 5 for its
+own deadline. This does not change the existing `list`/`show`/`load`/`consume`
+exit vocabulary or the addressed-corruption, usage-error, and not-found rules
+above; `agent_wait` maps the watch-only timeout to its timeout result.
