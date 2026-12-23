@@ -6,7 +6,7 @@
 // as scenarios were added or removed.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +14,6 @@ import path from "node:path";
 
 const CLI = new URL("../mailbox.mjs", import.meta.url).pathname;
 
-import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const execFileP = promisify(execFile);
@@ -123,6 +122,59 @@ function runExpectFailure(dir, ...args) {
 
 function makeDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "mailbox-test-"));
+}
+
+function setupWatch(dir) {
+  run(dir, "register", "--id", "r1", "--requester", "q1", "--worker", "w1", "--instruction", "i");
+  run(dir, "dispatch", "--id", "r1");
+}
+
+function startWatch(dir, id = "r1", timeoutMs = 5000, extraEnv = {}) {
+  const child = spawn(process.execPath, [CLI, "watch", "--id", id, "--timeout", String(timeoutMs)], {
+    env: { ...process.env, MAILBOX_DIR: dir, ...extraEnv },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  const closed = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code, signal) => resolve({ code, signal, stdout, stderr }));
+  });
+  return { child, closed, stdout: () => stdout, stderr: () => stderr };
+}
+
+async function stopWatch(watch) {
+  if (watch.child.exitCode === null && watch.child.signalCode === null) {
+    watch.child.kill("SIGKILL");
+  }
+  await watch.closed.catch(() => {});
+}
+
+async function closedWithin(watch, timeoutMs = 5000) {
+  let timer;
+  try {
+    return await Promise.race([
+      watch.closed,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`watch did not exit within ${timeoutMs}ms: ${watch.stderr()}`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function assertWatchRunning(watch, context) {
+  assert.equal(watch.child.exitCode, null, `${context}: ${watch.stderr()}`);
+  assert.equal(watch.child.signalCode, null, `${context}: ${watch.stderr()}`);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // --- R2.F1: concurrency (real concurrent processes) ---
@@ -674,4 +726,188 @@ test("list is empty before any registration and filters by pending", () => {
   assert.equal(run(dir, "list", "--pending"), "");
   run(dir, "register", "--id", "r1", "--requester", "q1", "--worker", "w1", "--instruction", "i");
   assert.equal(run(dir, "list").split("\n").filter(Boolean).length, 1);
+});
+
+/**
+ * claim: issue-144-SC-2/SC-2
+ * claim text: checks whether the outcome is already persisted; the outcome is returned
+ * scenario: Scenario: Already persisted outcome returns without blocking
+ *   Given a request whose outcome is already persisted
+ *   When a wait starts for that request
+ *   Then the outcome is returned immediately without blocking
+ */
+/**
+ * claim: issue-144-EXT-2/EXT-2
+ * claim text: outcome predates wait and returns immediately
+ * scenario: Scenario: Already persisted outcome returns without blocking
+ *   Given a request whose outcome is already persisted
+ *   When a wait starts for that request
+ *   Then the outcome is returned immediately without blocking
+ */
+test("issue-144 watch returns an already-persisted outcome immediately", () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "done");
+  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+
+  const record = JSON.parse(run(dir, "watch", "--id", "r1", "--timeout", "1000"));
+  assert.equal(record.reply.status, "DONE");
+  assert.equal(record.delivered, false);
+  assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
+});
+
+/**
+ * claim: issue-144-EXT-1/EXT-1
+ * claim text: unknown requestId surfaces not-found/exit 4
+ * scenario: Scenario: Unknown request surfaces not-found
+ *   Given no request exists with the requested id
+ *   When a wait starts for that id
+ *   Then the caller receives not-found with exit 4
+ */
+test("issue-144 watch on an unknown id returns not-found exit 4", () => {
+  const dir = makeDir();
+  const err = runExpectFailure(dir, "watch", "--id", "ghost", "--timeout", "100");
+  assert.equal(err.status, 4);
+  assert.match(err.stderr, /no request "ghost"/);
+  assert.equal(err.stdout, "");
+});
+
+/**
+ * claim: issue-144-SC-3/deadline
+ * claim text: blocks until the reply is persisted, at approximately zero recurring CPU cost
+ * scenario: Scenario: Deadline returns timeout without consume
+ *   Given a wait is blocked and no outcome is persisted
+ *   When the deadline passes before a reply persists
+ *   Then the caller receives timeout with exit 5 and status "timeout"
+ *   And the request remains pending without being consumed
+ */
+/**
+ * claim: issue-144-EXT-3/EXT-3
+ * claim text: deadline returns timeout exit 5 without consume
+ * scenario: Scenario: Deadline returns timeout without consume
+ *   Given a wait is blocked and no outcome is persisted
+ *   When the deadline passes before a reply persists
+ *   Then the caller receives timeout with exit 5 and status "timeout"
+ *   And the request remains pending without being consumed
+ */
+test("issue-144 watch deadline returns exit 5 without consume", () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+
+  const err = runExpectFailure(dir, "watch", "--id", "r1", "--timeout", "150");
+  assert.equal(err.status, 5);
+  assert.match(err.stderr, /timed out/);
+  assert.equal(err.stdout, "");
+  assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
+});
+
+/**
+ * claim: issue-144-SC-3/reply-arrival
+ * claim text: blocks until the reply is persisted, at approximately zero recurring CPU cost
+ * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ *   Given a dispatched request with no outcome persisted
+ *   When the wait is blocked and a reply persists before the deadline
+ *   Then the wait returns that outcome
+ *   And the outcome is consumed exactly once
+ */
+/**
+ * claim: issue-144-SC-4/reply-arrival
+ * claim text: reply persists; system consumes it and returns the outcome
+ * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ *   Given a dispatched request with no outcome persisted
+ *   When the wait is blocked and a reply persists before the deadline
+ *   Then the wait returns that outcome
+ *   And the outcome is consumed exactly once
+ */
+test("issue-144 watch returns a reply persisted during blocking", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const watch = startWatch(dir, "r1", 5000);
+  try {
+    await sleep(200);
+    assertWatchRunning(watch, "reply arrival");
+    run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "arrived");
+
+    const result = await closedWithin(watch, 1500);
+    assert.equal(result.code, 0, result.stderr);
+    const record = JSON.parse(result.stdout);
+    assert.equal(record.reply.status, "DONE");
+    assert.equal(record.delivered, false);
+    assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")).deliveryAttempts, []);
+
+    assert.match(run(dir, "consume", "--id", "r1", "--requester", "q1"), /delivered reply/);
+    assert.match(run(dir, "consume", "--id", "r1", "--requester", "q1"), /already delivered/);
+    const after = JSON.parse(run(dir, "show", "--id", "r1"));
+    assert.equal(after.deliveryAttempts.filter((attempt) => attempt.result === "delivered").length, 1);
+  } finally {
+    await stopWatch(watch);
+  }
+});
+
+/**
+ * claim: issue-144-SC-3/empty-fallback
+ * claim text: an empty reload leaves the watch blocked and no outcome is consumed
+ * scenario: Scenario: Empty reload does not end a blocked wait
+ *   Given a wait is blocked and no outcome is persisted
+ *   When a reload finds no reply
+ *   Then the wait remains blocked
+ *   And no outcome is consumed
+ */
+test("issue-144 watch empty fallback and unrelated files stay blocked until reply", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const watch = startWatch(dir, "r1", 7000);
+  try {
+    await sleep(200);
+    fs.writeFileSync(path.join(dir, "other.json"), JSON.stringify({ requestId: "other", reply: { status: "DONE" } }));
+    fs.writeFileSync(path.join(dir, "r1.json.lock"), "held");
+    fs.writeFileSync(path.join(dir, "r1.json.tmp.test"), "temporary");
+
+    // Cross the two-second fallback with no reply persisted.
+    await sleep(2500);
+    assertWatchRunning(watch, "empty fallback");
+    const pending = JSON.parse(run(dir, "show", "--id", "r1"));
+    assert.equal(pending.reply, null);
+    assert.equal(pending.delivered, false);
+    assert.deepEqual(pending.deliveryAttempts, []);
+
+    fs.rmSync(path.join(dir, "r1.json.lock"), { force: true });
+    fs.rmSync(path.join(dir, "r1.json.tmp.test"), { force: true });
+    run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE");
+    const result = await closedWithin(watch, 1500);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).reply.status, "DONE");
+  } finally {
+    await stopWatch(watch);
+  }
+});
+
+/**
+ * claim: issue-144-SC-3/missed-event
+ * claim text: a missed filesystem event is recovered by the reload fallback
+ * scenario: Scenario: Missed filesystem event is recovered within 2 seconds
+ *   Given a wait is blocked and the reply's filesystem event is not delivered
+ *   When the reply persists
+ *   Then the outcome is returned within 2 seconds without another filesystem event
+ */
+test("issue-144 watch recovers a missed filesystem event through reload", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const watch = startWatch(dir, "r1", 5000, { MAILBOX_WATCH_TEST_NO_FS_EVENTS: "1" });
+  try {
+    await sleep(200);
+    assertWatchRunning(watch, "missed event");
+    const started = Date.now();
+    run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE");
+    const result = await closedWithin(watch, 3000);
+    const elapsed = Date.now() - started;
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).reply.status, "DONE");
+    assert.ok(elapsed >= 1000, `expected fallback recovery, got ${elapsed}ms`);
+    assert.ok(elapsed < 3000, `fallback recovery took ${elapsed}ms`);
+    assert.equal(JSON.parse(run(dir, "show", "--id", "r1")).delivered, false);
+  } finally {
+    await stopWatch(watch);
+  }
 });

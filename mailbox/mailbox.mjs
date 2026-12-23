@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Mailbox service CLI (issue #41): persists and correlates request-reply
-// pairs. Surface: register, dispatch, list, show, reply, consume, pause,
+// pairs. Surface: register, dispatch, list, show, watch, reply, consume, pause,
 // resume, rebind, cancel. Delivery is exactly-once to the registered
 // requester identity, guarded by pause and explicit rebind.
 
+import { watch } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
 import { StoreError, isPending, list, load, recordPath, save, storeDir, withLock } from "./lib/store.mjs";
@@ -11,6 +12,9 @@ import { StoreError, isPending, list, load, recordPath, save, storeDir, withLock
 export const STATUS_VOCABULARY = ["DONE", "NEEDS_INPUT", "BLOCKED", "FAILED"];
 
 const STATUS_EXIT = { usage: 2, rejected: 3, notFound: 4 };
+const WATCH_TIMEOUT_EXIT = 5;
+const WATCH_RELOAD_MS = 2_000;
+const WATCH_DEFAULT_TIMEOUT_MS = 30_000;
 
 // A failure raised inside a locked command body: the lock's finally clause
 // runs before main's catch maps it to stderr + exit (process.exit inside the
@@ -30,6 +34,7 @@ Usage:
   mailbox dispatch --id <requestId>
   mailbox list [--pending]
   mailbox show --id <requestId>
+  mailbox watch --id <requestId> [--timeout <ms>]
   mailbox reply --id <requestId> --worker <identity> --status <STATUS> [--report <text>]
   mailbox consume --id <requestId> --requester <identity>
   mailbox pause --id <requestId>
@@ -92,6 +97,7 @@ const KNOWN_OPTIONS = {
   dispatch: ["id"],
   list: ["pending"], // boolean flag, no value
   show: ["id"],
+  watch: ["id", "timeout"],
   reply: ["id", "worker", "status", "report"],
   consume: ["id", "requester"],
   pause: ["id"],
@@ -108,6 +114,85 @@ function rejectUnknownOptions(command, opts) {
       fail(STATUS_EXIT.usage, `unknown option --${name} for command "${command}" (known: ${known.map((k) => `--${k}`).join(", ")})`);
     }
   }
+}
+
+async function watchRecord(dir, requestId, timeoutMs) {
+  const initial = await load(dir, requestId);
+  if (!initial) throw new CommandExit(STATUS_EXIT.notFound, `no request "${requestId}"`);
+  if (initial.reply) return initial;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let reloadPromise = null;
+    let reloadAgain = false;
+    let watcher;
+    let reloadTimer;
+    let deadlineTimer;
+
+    const finish = (err, record) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(reloadTimer);
+      clearTimeout(deadlineTimer);
+      watcher?.close();
+      if (err) reject(err);
+      else resolve(record);
+    };
+
+    const reload = () => {
+      if (settled) return Promise.resolve();
+      if (reloadPromise) {
+        reloadAgain = true;
+        return reloadPromise;
+      }
+      reloadAgain = false;
+      reloadPromise = (async () => {
+        try {
+          do {
+            reloadAgain = false;
+            const record = await load(dir, requestId);
+            if (record?.reply) {
+              finish(null, record);
+              return;
+            }
+          } while (reloadAgain && !settled);
+        } catch (err) {
+          finish(err);
+        } finally {
+          reloadPromise = null;
+        }
+      })();
+      return reloadPromise;
+    };
+
+    const onEvent = (_eventType, filename) => {
+      if (!filename || filename.toString() === `${requestId}.json`) {
+        void reload();
+      }
+    };
+
+    try {
+      // Test-only seam: suppress directory events to exercise the reload fallback.
+      watcher = process.env.MAILBOX_WATCH_TEST_NO_FS_EVENTS === "1"
+        ? null
+        : watch(dir, { persistent: true }, onEvent);
+      watcher?.on("error", (err) => finish(err));
+    } catch (err) {
+      finish(err);
+      return;
+    }
+
+    reloadTimer = setInterval(() => void reload(), WATCH_RELOAD_MS);
+    deadlineTimer = setTimeout(() => {
+      // Settle a reply racing the deadline through the same atomic read path.
+      void reload().then(() => {
+        if (!settled) {
+          finish(new CommandExit(WATCH_TIMEOUT_EXIT, `watch for "${requestId}" timed out`));
+        }
+      });
+    }, timeoutMs);
+    void reload();
+  });
 }
 
 async function main(argv) {
@@ -355,6 +440,16 @@ async function main(argv) {
         await save(dir, record);
         console.log(`cancelled ${opts.id} (no further delivery)`);
       });
+      break;
+    }
+    case "watch": {
+      requireOpts(opts, ["id"]);
+      const timeoutMs = opts.timeout === undefined ? WATCH_DEFAULT_TIMEOUT_MS : Number(opts.timeout);
+      if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || opts.timeout === "") {
+        fail(STATUS_EXIT.usage, "--timeout must be a non-negative finite number");
+      }
+      const record = await watchRecord(dir, opts.id, timeoutMs);
+      console.log(JSON.stringify(record, null, 2));
       break;
     }
     case "list": {
