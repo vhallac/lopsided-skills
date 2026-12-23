@@ -1212,6 +1212,117 @@ def test_diff_base_side_report_stays_bounded(tmp_path):
     assert len(large_candidates) <= 2
 
 
+def head_base_report(change_docs, base_docs):
+    """Independent head base-side loop for differential report checks."""
+    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    try:
+        index = dc._build_index(change_docs)
+        grouped = {}
+        dc._group_intra_pairs(change_docs, index, grouped)
+        for base_doc in base_docs:
+            hashes = [dc.line_hash(t) for t in base_doc.texts]
+            bonds = {}
+            for start_b in dc._canonical_window_starts(base_doc.texts):
+                hits = index.get(dc.window_fingerprint(hashes, start_b))
+                for doc_idx, start_a in hits or ():
+                    key = (doc_idx, start_a - start_b)
+                    line_a = change_docs[doc_idx].provenance[start_a]
+                    end_line_a = change_docs[doc_idx].provenance[
+                        start_a + dc.MIN_BLOCK_LINES - 1
+                    ]
+                    line_b = base_doc.provenance[start_b]
+                    end_line_b = base_doc.provenance[start_b + dc.MIN_BLOCK_LINES - 1]
+                    if any(
+                        old_a.start_line <= line_a and end_line_a <= old_a.end_line
+                        and old_b.start_line <= line_b and end_line_b <= old_b.end_line
+                        for old_a, old_b in bonds.get(key, ())
+                    ):
+                        continue
+                    match = dc._extend_match(
+                        change_docs[doc_idx], start_a, base_doc, start_b, same_doc=False
+                    )
+                    if match is None:
+                        continue
+                    block, loc_a, loc_b = match
+                    grouped.setdefault(block, set()).update((loc_a, loc_b))
+                    bonds.setdefault(key, []).append((loc_a, loc_b))
+        representatives = dc._diff_report_representatives(grouped)
+        for block in list(grouped):
+            if block not in representatives:
+                del grouped[block]
+        return tuple(dc._sorted_candidates(grouped))
+    finally:
+        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+
+
+def counted_base_side_run_scan(tmp_path, repetitions):
+    root = tmp_path / f"run{repetitions}"
+    root.mkdir()
+    repo = make_repo(root, {"base.py": ROW6 * repetitions})
+    base = run_git(repo, "rev-parse", "HEAD")
+    (repo / "added.py").write_text(
+        render(ROW6 * repetitions + ["# head marker line"]), encoding="utf-8"
+    )
+    commit_all(repo, "head")
+    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    dc.PAIR_VISITS = 0
+    dc.SCAN_WORK_UNITS = 0
+    try:
+        report = dc.scan_diff(base, "HEAD", repo=str(repo))
+        visits, work = dc.PAIR_VISITS, dc.SCAN_WORK_UNITS
+    finally:
+        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+    change_docs = [dc._doc_from_lines("added.py", ROW6 * repetitions + ["# head marker line"])]
+    base_docs = [dc._doc_from_lines("base.py", ROW6 * repetitions, label=dc._BASE_LABEL)]
+    reference = head_base_report(change_docs, base_docs)
+    return visits, work, report.candidates, reference
+
+
+# claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_diff_base_side_run_licensed_work_is_linear
+# claim text: base-side pairing over a six-line row repeated N times keeps
+#   probe visits and normalized-line extension comparisons linearly bounded while
+#   preserving the head candidate set
+# scenario: Scenario: Base-side pairing work stays linear under repetition (PR6:R6.F1)
+#   Given a base file with a six-line row repeated N times and a head file repeating it plus one marker
+#   When the checker runs --diff for N and for 4N
+#   Then inner-pair visits and normalized-line extension comparisons grow at most linearly with N
+#   And the grouped candidate set is identical to head 071f266
+def test_diff_base_side_run_licensed_work_is_linear(tmp_path):
+    small_visits, small_work, small_actual, small_reference = counted_base_side_run_scan(tmp_path, 10)
+    large_visits, large_work, large_actual, large_reference = counted_base_side_run_scan(tmp_path, 40)
+
+    assert small_actual == small_reference
+    assert large_actual == large_reference
+    assert 0 < small_visits < large_visits
+    assert 0 < small_work < large_work
+    assert small_visits <= 10 * 10
+    assert large_visits <= 10 * 40
+    assert large_visits <= 6 * small_visits
+    assert small_work <= 200 * 10
+    assert large_work <= 200 * 40
+    assert large_work <= 6 * small_work
+    assert len(small_actual) <= 2
+    assert len(large_actual) <= 2
+
+
+# claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_base_side_overlapping_same_document_stays_negative
+# claim text: overlapping same-document targets in the base-side helper retain
+#   the head None outcome and never emit a positive candidate
+# scenario: Scenario: Base-side overlapping same-document targets remain negative (PR6:R6.F1)
+#   Given one document used as both the change-side and base-side document with overlapping periodic targets
+#   When the base-side pairing helper scans it
+#   Then overlapping targets emit the head None outcome and no positive candidate
+def test_base_side_overlapping_same_document_stays_negative():
+    doc = dc._doc_from_lines("single", ROW6 * 4)
+    index = dc._build_index([doc])
+    actual = {}
+    inventories = {id(doc): dc._certified_run_inventory(doc)}
+    dc._group_base_side_pairs([doc], index, doc, actual, inventories, inventories[id(doc)])
+    assert dc._sorted_candidates(actual) == dc._sorted_candidates(
+        head_grouped([doc], index)
+    )
+
+
 if __name__ == "__main__":
     import pytest
 
