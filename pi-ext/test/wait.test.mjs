@@ -506,18 +506,18 @@ test("R1.F3: waitForOutcome rejects above the maximum before watcher start", asy
 });
 
 /**
- * Claim block (issue #146, SC-1):
- *   claim id: issue-146-SC-1/1
- *   claim: issue-146-SC-1/1/abort-blocked-consume
- *   scenario: Scenario: Abort while consume is blocked before commitment
- *     Given a dispatched request with a persisted reply
- *     And another process holds the request's per-request lock
- *     When agent_wait starts consume and the wait is aborted before the lock is released
- *     Then the wait settles with status cancelled before the lock is released
- *     And no outcome is returned
- *     When the external lock holder releases the lock
- *     Then the record remains undelivered
- *     And no delivered attempt is recorded
+ * claim: issue-146-SC-1/1/abort-blocked-consume
+ * claim text: aborting a wait while consume is blocked before commitment returns cancelled without an outcome and prevents late delivery
+ * scenario: Scenario: Abort while consume is blocked before commitment
+ *   Given a dispatched request with a persisted reply
+ *   And another process holds the request's per-request lock
+ *   And the consume child confirms that it is waiting on the held lock
+ *   When the wait is aborted before the lock is released
+ *   Then the wait settles with status cancelled before the lock is released
+ *   And no outcome is returned
+ *   When the external lock holder releases the lock
+ *   Then the record remains undelivered
+ *   And no delivered attempt is recorded
  */
 test("issue-146 SC-1: abort while consume is blocked before commitment", async () => {
   const { mailboxDir, requestId } = await setup();
@@ -575,16 +575,15 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
 });
 
 /**
- * Claim block (issue #146, SC-2):
- *   claim id: issue-146-SC-2/1
- *   claim: issue-146-SC-2/1/abort-post-commit
- *   scenario: Scenario: Abort after consume commits but before its result is processed
- *     Given a dispatched request with a persisted reply
- *     And consume has committed its delivery successfully
- *     When abort is observed before waitForOutcome processes the consume result
- *     Then the wait returns status cancelled without an outcome
- *     And the record retains its exactly-once delivered history
- *     And a later un-aborted wait returns the persisted outcome without another delivery
+ * claim: issue-146-SC-2/2/abort-post-commit
+ * claim text: aborting after consume commits but before result processing returns cancelled without an outcome while retaining exactly-once delivery and later persisted-outcome recovery
+ * scenario: Scenario: Abort after consume commits but before its result is processed
+ *   Given a dispatched request with a persisted reply
+ *   And consume has committed its delivery successfully
+ *   When abort is observed before waitForOutcome processes the consume result
+ *   Then the wait returns status cancelled without an outcome
+ *   And the record retains its exactly-once delivered history
+ *   And a later un-aborted wait returns the persisted outcome without another delivery
  */
 test("issue-146 SC-2: abort after consume commits but before result processing", async () => {
   const { mailboxDir, requestId } = await setup();
