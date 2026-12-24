@@ -50,6 +50,7 @@ initial-show, one-watch, final-show contract below.
   logical CPU for 10 seconds). This is a per-scenario cap, not a per-waiter
   allowance or an unbounded scaling guarantee. Report user, system, and total
   separately for every repetition.
+- **R2.F2 tolerance.** R2.F2 operator-approved tolerance: missed-event recovery returns in under 3000 ms.
 - **Preserved boundaries.** Decision 011's CLI/package boundary, decision
   013's atomic rename and per-request writer locking, and decision 014's
   terminal cancel remain unchanged. Extension state remains namespaced as
