@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,6 +63,22 @@ async function startLockHolder(mailboxDir, requestId) {
       await exited;
     },
   };
+}
+
+async function waitForNotification(filePath, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await access(filePath);
+      return;
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`SC-1: consume child did not confirm lock wait within ${timeoutMs}ms`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 /**
@@ -530,15 +546,9 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
   });
   const holder = await startLockHolder(mailboxDir, requestId);
   const controller = new AbortController();
-  let notifyConsumeStarted;
-  const consumeStarted = new Promise((resolve) => {
-    notifyConsumeStarted = resolve;
-  });
-  const notifyingRunner = (options) => {
-    const result = runMailbox(options);
-    if (options.args[0] === "consume") notifyConsumeStarted();
-    return result;
-  };
+  const notifyPath = join(mailboxDir, `consume-lock-wait-${requestId}.notify`);
+  const previousNotifyPath = process.env.MAILBOX_LOCK_WAIT_NOTIFY;
+  process.env.MAILBOX_LOCK_WAIT_NOTIFY = notifyPath;
   let waitPromise;
   try {
     waitPromise = waitForOutcome({
@@ -547,10 +557,9 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
       requesterIdentity: "sess-requester-a",
       timeoutMs: 5_000,
       signal: controller.signal,
-      runMailbox: notifyingRunner,
     });
     waitPromise.catch(() => {});
-    await consumeStarted;
+    await waitForNotification(notifyPath);
     controller.abort();
     let timer;
     const earlyResult = await Promise.race([
@@ -564,8 +573,11 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
     assert.equal(earlyResult.status, "cancelled");
     assert.equal(earlyResult.reply, undefined);
   } finally {
+    if (previousNotifyPath === undefined) delete process.env.MAILBOX_LOCK_WAIT_NOTIFY;
+    else process.env.MAILBOX_LOCK_WAIT_NOTIFY = previousNotifyPath;
     await holder.release();
     if (waitPromise) await waitPromise.catch(() => {});
+    await rm(notifyPath, { force: true });
   }
 
   const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });

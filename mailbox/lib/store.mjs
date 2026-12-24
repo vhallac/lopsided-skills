@@ -40,6 +40,7 @@ export async function withLock(dir, requestId, body) {
   const lockPath = `${recordPath(dir, requestId)}.lock`;
   await fs.promises.mkdir(dir, { recursive: true });
   const deadline = Date.now() + LOCK_WAIT_MS;
+  let lockWaitNotified = false;
   for (;;) {
     let handle;
     try {
@@ -57,6 +58,12 @@ export async function withLock(dir, requestId, body) {
       } catch { /* lock vanished between EEXIST and stat — retry */ }
       if (Date.now() > deadline) {
         throw new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 });
+      }
+      // Test-only one-shot child-side evidence for lock-blocked abort interleaving.
+      const notifyPath = process.env.MAILBOX_LOCK_WAIT_NOTIFY;
+      if (notifyPath && !lockWaitNotified) {
+        await fs.promises.writeFile(notifyPath, "waiting\n");
+        lockWaitNotified = true;
       }
       await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
       continue;
