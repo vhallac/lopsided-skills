@@ -177,14 +177,28 @@ export async function watchRecord(dir, requestId, timeoutMs, {
       }
     };
 
+    const translateWatchError = (err) => new StoreError(
+      `cannot watch request "${requestId}": ${err.message}`,
+      { exit: STATUS_EXIT.rejected },
+    );
+
     try {
+      // Test-only seams: inject watcher failures and suppress directory events.
+      if (process.env.MAILBOX_WATCH_TEST_WATCHER_FAILURE === "create") {
+        throw new Error("injected watcher creation failure");
+      }
       // Test-only seam: suppress directory events to exercise the reload fallback.
       watcher = process.env.MAILBOX_WATCH_TEST_NO_FS_EVENTS === "1"
         ? null
         : watchImpl(dir, { persistent: true }, onEvent);
-      watcher?.on("error", (err) => finish(err));
+      watcher?.on("error", (err) => finish(translateWatchError(err)));
+      if (process.env.MAILBOX_WATCH_TEST_WATCHER_FAILURE === "event") {
+        queueMicrotask(() => {
+          watcher?.emit("error", new Error("injected post-startup watcher error event"));
+        });
+      }
     } catch (err) {
-      finish(err);
+      finish(translateWatchError(err));
       return;
     }
 

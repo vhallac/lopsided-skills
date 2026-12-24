@@ -991,3 +991,59 @@ test("issue-144 watch rejects a timeout above the maximum before watcher start",
   assert.doesNotMatch(err.stderr, /TimeoutOverflowWarning|timed out/);
   assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
 });
+
+/**
+ * claim: pr-145-review-r1-SC-2/PR145:R1.F5/test_issue_144_watch_translates_watcher_creation_failure_to_rejected_class_exit_3
+ * claim text: watcher creation failure is rejected-class exit 3 with clean stderr and no raw stack trace
+ * scenario: Scenario: Watcher failure uses the documented rejected-class vocabulary
+ *   Given a pending watch whose filesystem watcher fails after startup
+ *   When watcher creation or its error event reports the failure
+ *   Then the CLI exits 3 with clean stderr and no raw stack trace
+ *   And existing timeout, not-found, and consume behavior is unchanged
+ */
+test("issue-144 watch translates watcher creation failure to rejected-class exit 3", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+  const watch = startWatch(dir, "r1", 5000, {
+    MAILBOX_WATCH_TEST_WATCHER_FAILURE: "create",
+  });
+  try {
+    const result = await closedWithin(watch, 1000);
+    assert.equal(result.code, 3, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /cannot watch request "r1": injected watcher creation failure/);
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+    assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
+  } finally {
+    await stopWatch(watch);
+  }
+});
+
+/**
+ * claim: pr-145-review-r1-SC-2/PR145:R1.F5/test_issue_144_watch_translates_post_startup_watcher_error_event_to_rejected_class_exit_3
+ * claim text: a post-startup watcher error event is rejected-class exit 3 with clean stderr and no raw stack trace
+ * scenario: Scenario: Watcher failure uses the documented rejected-class vocabulary
+ *   Given a pending watch whose filesystem watcher fails after startup
+ *   When watcher creation or its error event reports the failure
+ *   Then the CLI exits 3 with clean stderr and no raw stack trace
+ *   And existing timeout, not-found, and consume behavior is unchanged
+ */
+test("issue-144 watch translates post-startup watcher error event to rejected-class exit 3", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+  const watch = startWatch(dir, "r1", 5000, {
+    MAILBOX_WATCH_TEST_WATCHER_FAILURE: "event",
+  });
+  try {
+    const result = await closedWithin(watch, 1000);
+    assert.equal(result.code, 3, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /cannot watch request "r1": injected post-startup watcher error event/);
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+    assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
+  } finally {
+    await stopWatch(watch);
+  }
+});
