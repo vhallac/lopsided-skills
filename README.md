@@ -95,6 +95,35 @@ command. `agent_wait` maps that timeout to its non-consuming timeout result.
 watches the exact request record with directory `fs.watch` and an approximately
 two-second reload fallback. It does not consume or mutate the request.
 
+### Manual watcher CPU acceptance
+
+The operator explicitly waives `issue-144-GUAR/GUAR` for this remediation; it
+remains `coverage: review-only`. The waiver and residue apply to GUAR only, not
+EXT-5 or any other claim. Small linear scaling with blocked panes is accepted
+only within the approved absolute bound, not as an unbounded scaling guarantee.
+
+For each N=1 and N=4, run three repetitions of this paired manual procedure:
+
+1. Pre-register N pending requests in a temporary store. Start two otherwise
+   identical dedicated `systemd --user` scopes with the same unit properties
+   and lifetime. Watcher-disabled runs N idle `sleep` children; watcher-enabled
+   runs N `mailbox watch --id <id> --timeout 90000` children against the same
+   pending records.
+2. Discard the first 10-second window after both scopes start. At the start and
+   end of the second, settled 10-second window, resolve each scope with
+   `systemctl --user show <scope> -p ControlGroup --value` and read
+   `/sys/fs/cgroup/<control-group>/cpu.stat` (`user_usec`, `system_usec`, and
+   `usage_usec`). Divide each counter difference by 1,000,000 to obtain CPU
+   seconds.
+3. Compute enabled-minus-disabled user, system, and total deltas for every
+   pair. Every repetition passes only when total delta is <=0.200 CPU-s (2% of
+   one logical CPU for 10 seconds). Report user, system, and total separately
+   for every repetition and retain the raw counter evidence in `progress.md`.
+4. Stop and classify any failure; do not cherry-pick or repeat a failed
+   measurement to obtain a passing result. No committed GUAR scenario or CPU
+   driver is added. Unit-007 uses the self-contained result account in the
+   progress record for the PR report.
+
 pi extension integration (the mailbox as a pi extension tool) is issue #42 and
 intentionally out of scope here.
 

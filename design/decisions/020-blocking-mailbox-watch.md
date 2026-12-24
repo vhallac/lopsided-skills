@@ -41,14 +41,44 @@ Decision 020 reconciles those constraints for the internal watch contract.
 - **Timing and resource contract.** Normal filesystem-event reply detection
   is required within 250 ms. Missed-event recovery is separately verified
   against the approximately two-second fallback; 250 ms is not a worst-case
-  bound for missed events. Idle watch CPU should be approximately zero and
-  should not grow linearly with blocked panes. Unit-004 records bounded N=1/N=4
-  manual/weak evidence rather than a flaky committed timing test.
+  bound for missed events. Idle watch CPU should be approximately zero. Small
+  linear scaling with blocked panes is accepted only within the approved
+  absolute bound: for each N=1 and N=4 scenario, every one of three repetitions
+  must have an enabled-minus-disabled total CPU delta <=0.200 CPU-s (2% of one
+  logical CPU for 10 seconds). This is a per-scenario cap, not a per-waiter
+  allowance or an unbounded scaling guarantee. Report user, system, and total
+  separately for every repetition.
 - **Preserved boundaries.** Decision 011's CLI/package boundary, decision
   013's atomic rename and per-request writer locking, and decision 014's
   terminal cancel remain unchanged. Extension state remains namespaced as
   specified by decision 016, and decision 010's claim-record rules remain
   unchanged.
+
+## Manual F4/GUAR CPU acceptance
+
+- **Operator waiver and coverage residue.** The operator explicitly waives
+  `issue-144-GUAR/GUAR` for this remediation; it remains `coverage: review-only`.
+  This waiver and residue apply to GUAR only, not EXT-5 or any other claim. No
+  committed GUAR scenario or CPU driver is added.
+- **Paired procedure.** For each N=1 and N=4, run three repetitions. For each
+  repetition, pre-register N pending requests in a temporary store. Start two
+  otherwise identical dedicated `systemd --user` scopes with the same unit
+  properties and lifetime: watcher-disabled runs N idle `sleep` children;
+  watcher-enabled runs N `mailbox watch --id <id> --timeout 90000` children
+  against the same pending records. Discard the first 10-second window after
+  both scopes start. At the start and end of the second, settled 10-second
+  window, resolve each scope with
+  `systemctl --user show <scope> -p ControlGroup --value` and read
+  `/sys/fs/cgroup/<control-group>/cpu.stat` (`user_usec`, `system_usec`, and
+  `usage_usec`). Divide each counter difference by 1,000,000 to obtain CPU
+  seconds. Compute enabled-minus-disabled user, system, and total deltas for
+  every pair. Every repetition passes only when total delta is <=0.200 CPU-s;
+  report user, system, and total separately for every repetition and retain
+  raw counter evidence in `progress.md`. Stop and classify any failure; do not
+  cherry-pick or repeat a failed measurement to obtain a passing result.
+- **Evidence and publication.** Document-anchor grep is weak inspection and
+  does not replace the manual runs. Unit-007 copies the self-contained result
+  account from the progress record into the PR comment.
 
 ## Amendment reconciliation
 
