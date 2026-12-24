@@ -100,12 +100,13 @@ Larger CLI values are usage errors (exit 2) before a watcher starts. The public
 `waitForOutcome`/`agent_wait` timeout has the same maximum; larger values raise
 `WaitError` before a watcher starts.
 
-### Manual watcher CPU acceptance
+### Committed GUAR CPU acceptance
 
-The operator explicitly waives `issue-144-GUAR/GUAR` for this remediation; it
-remains `coverage: review-only`. The waiver and residue apply to GUAR only, not
-EXT-5 or any other claim. Small linear scaling with blocked panes is accepted
-only within the approved absolute bound, not as an unbounded scaling guarantee.
+The committed `issue-144-GUAR/GUAR` scenario in
+`mailbox/test/mailbox.test.mjs` uses real paired `systemd --user` scopes and
+cgroup v2 `cpu.stat` measurements. Small linear scaling with blocked panes is
+accepted only within the approved absolute bound, not as an unbounded scaling
+guarantee.
 
 For each N=1 and N=4, run three repetitions of this paired manual procedure:
 
@@ -121,13 +122,12 @@ For each N=1 and N=4, run three repetitions of this paired manual procedure:
    `usage_usec`). Divide each counter difference by 1,000,000 to obtain CPU
    seconds.
 3. Compute enabled-minus-disabled user, system, and total deltas for every
-   pair. Every repetition passes only when total delta is <=0.200 CPU-s (2% of
+   pair. Every repetition passes only when total delta is <=0.500 CPU-s (5% of
    one logical CPU for 10 seconds). Report user, system, and total separately
-   for every repetition and retain the raw counter evidence in `progress.md`.
+   for every repetition and retain the raw counter evidence.
 4. Stop and classify any failure; do not cherry-pick or repeat a failed
-   measurement to obtain a passing result. No committed GUAR scenario or CPU
-   driver is added. Unit-007 uses the self-contained result account in the
-   progress record for the PR report.
+   measurement to obtain a passing result. The committed targeted test is the
+   CPU driver and covers the repeated N=1/N=4 protocol.
 
 pi extension integration (the mailbox as a pi extension tool) is issue #42 and
 intentionally out of scope here.

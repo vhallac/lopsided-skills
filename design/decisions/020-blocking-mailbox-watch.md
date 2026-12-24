@@ -96,12 +96,13 @@ initial-show, one-watch, final-show contract below.
   seconds. Compute enabled-minus-disabled user, system, and total deltas for
   every pair. Every repetition passes only when total delta is <=0.500 CPU-s;
   report user, system, and total separately for every repetition and retain
-  raw counter evidence in `progress.md`. Stop and classify any failure; do not
-  cherry-pick or repeat a failed measurement to obtain a passing result.
-- **Evidence and publication.** The committed targeted test is the CPU driver;
-  its raw repetition diagnostics are retained in `progress.md`. Document-anchor
-  grep is weak inspection and does not replace the test run. Unit-007 copies
-  the self-contained result account from the progress record into the PR comment.
+  raw counter evidence for every repetition. Stop and classify any failure; do
+  not cherry-pick or repeat a failed measurement to obtain a passing result.
+- **Evidence and publication.** The committed targeted test is the CPU driver
+  and emits raw repetition diagnostics. Document-anchor grep is weak inspection
+  and does not replace the test run. The publication account is prepared for
+  the separately approved publication tail; this record does not authorize a
+  push or PR comment.
 
 ## Amendment reconciliation
 
@@ -114,9 +115,12 @@ initial-show, one-watch, final-show contract below.
 
 ## Consequences
 
-- Later units implement and test immediate reply, unknown id, timeout, reply
-  arrival, empty fallback, unrelated-file filtering, missed-event recovery,
-  abort, and the injectable fake-reply/timeout seam.
+- Committed tests cover immediate reply, unknown id, timeout, reply arrival,
+  empty fallback, unrelated-file filtering, missed-event recovery, abort, and
+  the injectable fake-reply/timeout seam in `mailbox/test/mailbox.test.mjs`
+  and `pi-ext/test/wait.test.mjs`; the repeated GUAR scenario is committed in
+  `mailbox/test/mailbox.test.mjs`.
 - The delivery-probe split is not part of this contract.
-- Unit-001 proposed this record; unit-004 accepted it after the watch
-  implementation and documentation reconciliation.
+- This record was accepted after the watch implementation and documentation
+  reconciliation; the current remediation units reconcile its approved finding
+  amendments without re-accepting the decision.
