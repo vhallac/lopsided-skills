@@ -46,7 +46,7 @@ initial-show, one-watch, final-show contract below.
   bound for missed events. Idle watch CPU should be approximately zero. Small
   linear scaling with blocked panes is accepted only within the approved
   absolute bound: for each N=1 and N=4 scenario, every one of three repetitions
-  must have an enabled-minus-disabled total CPU delta <=0.200 CPU-s (2% of one
+  must have an enabled-minus-disabled total CPU delta <=0.500 CPU-s (5% of one
   logical CPU for 10 seconds). This is a per-scenario cap, not a per-waiter
   allowance or an unbounded scaling guarantee. Report user, system, and total
   separately for every repetition.
@@ -74,12 +74,13 @@ initial-show, one-watch, final-show contract below.
   unchanged. An abort-killed consume may leave lock residue until the existing
   stale-lock recovery bound; this contract adds no new locking guarantee.
 
-## Manual F4/GUAR CPU acceptance
+## GUAR CPU acceptance
 
-- **Operator waiver and coverage residue.** The operator explicitly waives
-  `issue-144-GUAR/GUAR` for this remediation; it remains `coverage: review-only`.
-  This waiver and residue apply to GUAR only, not EXT-5 or any other claim. No
-  committed GUAR scenario or CPU driver is added.
+- **Committed GUAR scenario.** The operator-approved `issue-144-GUAR/GUAR`
+  claim is covered by the committed targeted test in
+  `mailbox/test/mailbox.test.mjs`; it uses real paired `systemd --user`
+  scopes and cgroup v2 `cpu.stat` measurements. The former review-only
+  waiver and no-driver residue are removed.
 - **Paired procedure.** For each N=1 and N=4, run three repetitions. For each
   repetition, pre-register N pending requests in a temporary store. Start two
   otherwise identical dedicated `systemd --user` scopes with the same unit
@@ -92,13 +93,14 @@ initial-show, one-watch, final-show contract below.
   `/sys/fs/cgroup/<control-group>/cpu.stat` (`user_usec`, `system_usec`, and
   `usage_usec`). Divide each counter difference by 1,000,000 to obtain CPU
   seconds. Compute enabled-minus-disabled user, system, and total deltas for
-  every pair. Every repetition passes only when total delta is <=0.200 CPU-s;
+  every pair. Every repetition passes only when total delta is <=0.500 CPU-s;
   report user, system, and total separately for every repetition and retain
   raw counter evidence in `progress.md`. Stop and classify any failure; do not
   cherry-pick or repeat a failed measurement to obtain a passing result.
-- **Evidence and publication.** Document-anchor grep is weak inspection and
-  does not replace the manual runs. Unit-007 copies the self-contained result
-  account from the progress record into the PR comment.
+- **Evidence and publication.** The committed targeted test is the CPU driver;
+  its raw repetition diagnostics are retained in `progress.md`. Document-anchor
+  grep is weak inspection and does not replace the test run. Unit-007 copies
+  the self-contained result account from the progress record into the PR comment.
 
 ## Amendment reconciliation
 

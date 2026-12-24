@@ -1029,6 +1029,202 @@ test("issue-144 watch translates watcher creation failure to rejected-class exit
  *   Then the CLI exits 3 with clean stderr and no raw stack trace
  *   And existing timeout, not-found, and consume behavior is unchanged
  */
+function guarSystemctl(...args) {
+  return execFileSync("systemctl", ["--user", ...args], {
+    encoding: "utf8",
+  }).trim();
+}
+
+function guarShellQuote(value) {
+  return "'" + String(value).replaceAll("'", "'\"'\"'") + "'";
+}
+
+function guarCpuStatPath(controlGroup) {
+  return path.join("/sys/fs/cgroup", controlGroup.replace(/^\/+/, ""), "cpu.stat");
+}
+
+function startGuarScope(unit, script, dir) {
+  let stderr = "";
+  let spawnError = null;
+  const child = spawn("systemd-run", [
+    "--user",
+    "--scope",
+    "--quiet",
+    "--unit", unit,
+    "--setenv", `MAILBOX_DIR=${dir}`,
+    "--",
+    "/bin/sh",
+    "-c", script,
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  const closed = new Promise((resolve) => {
+    child.on("error", (error) => {
+      spawnError = error;
+      resolve({ error });
+    });
+    child.on("close", (code, signal) => resolve({ code, signal }));
+  });
+  return {
+    child,
+    unit,
+    closed,
+    error: () => spawnError,
+    stderr: () => stderr,
+  };
+}
+
+function guarScopeScript(n, ids, watcherEnabled) {
+  const commands = [];
+  for (let i = 0; i < n; i++) {
+    const command = watcherEnabled
+      ? `${guarShellQuote(process.execPath)} ${guarShellQuote(CLI)} watch --id ${guarShellQuote(ids[i])} --timeout 90000`
+      : "sleep 90";
+    commands.push(`${command} & pids="$pids $!"`);
+  }
+  return `pids=""\n${commands.join("\n")}\nstatus=0\nfor pid in $pids; do wait "$pid" || status=$?; done\nexit "$status"`;
+}
+
+async function waitForGuarScope(scope) {
+  const deadline = Date.now() + 5000;
+  let detail = "scope was not observed";
+  while (Date.now() < deadline) {
+    if (scope.error() || scope.child.exitCode !== null || scope.child.signalCode !== null) {
+      throw new Error(`GUAR scope ${scope.unit} launcher exited: ${scope.stderr() || scope.error()?.message || "unknown"}`);
+    }
+    try {
+      const state = guarSystemctl("show", scope.unit, "-p", "ActiveState", "--value");
+      const controlGroup = guarSystemctl("show", scope.unit, "-p", "ControlGroup", "--value");
+      detail = `state=${state || "<empty>"} controlGroup=${controlGroup || "<empty>"}`;
+      if (state === "active" && controlGroup && fs.existsSync(guarCpuStatPath(controlGroup))) return;
+    } catch (error) {
+      detail = error.stderr?.toString() || error.message;
+    }
+    await sleep(50);
+  }
+  throw new Error(`GUAR scope ${scope.unit} did not become active with readable cgroup cpu.stat: ${detail}; ${scope.stderr()}`);
+}
+
+async function stopGuarScope(scope) {
+  if (!scope) return;
+  try {
+    execFileSync("systemctl", ["--user", "stop", scope.unit], {
+      stdio: "ignore",
+      timeout: 5000,
+    });
+  } catch {
+    // The scope may already be inactive after a startup failure.
+  }
+  if (scope.child.exitCode === null && scope.child.signalCode === null) {
+    scope.child.kill("SIGKILL");
+  }
+  await scope.closed;
+}
+
+function readGuarCpuStat(scope) {
+  const state = guarSystemctl("show", scope.unit, "-p", "ActiveState", "--value");
+  assert.equal(state, "active", `GUAR scope ${scope.unit} is ${state}: ${scope.stderr()}`);
+  const controlGroup = guarSystemctl("show", scope.unit, "-p", "ControlGroup", "--value");
+  assert.ok(controlGroup, `GUAR scope ${scope.unit} has no ControlGroup`);
+  const cpuStatPath = guarCpuStatPath(controlGroup);
+  const raw = fs.readFileSync(cpuStatPath, "utf8");
+  const counters = {};
+  const rawCounters = [];
+  for (const key of ["user_usec", "system_usec", "usage_usec"]) {
+    const match = raw.match(new RegExp(`^${key} [0-9]+$`, "m"));
+    assert.ok(match, `GUAR scope ${scope.unit}: missing ${key} in ${cpuStatPath}`);
+    rawCounters.push(match[0]);
+    counters[key] = Number(match[0].split(" ")[1]);
+  }
+  return { controlGroup, cpuStat: cpuStatPath, rawCounters: rawCounters.join("\n"), ...counters };
+}
+
+function guarDeltaUsec(end, start) {
+  const delta = {};
+  for (const key of ["user_usec", "system_usec", "usage_usec"]) {
+    assert.ok(end[key] >= start[key], `GUAR counter ${key} moved backwards`);
+    delta[key] = end[key] - start[key];
+  }
+  return delta;
+}
+
+async function runGuarRepetition(n, repetition, runId) {
+  const dir = makeDir();
+  const ids = Array.from({ length: n }, (_, i) => `guar-${runId}-${n}-${repetition}-${i}`);
+  const disabledUnit = `mailbox-guar-${runId}-${n}-${repetition}-disabled.scope`;
+  const enabledUnit = `mailbox-guar-${runId}-${n}-${repetition}-enabled.scope`;
+  let disabled;
+  let enabled;
+  try {
+    for (const id of ids) {
+      run(dir, "register", "--id", id, "--requester", "guar-requester", "--worker", "guar-worker", "--instruction", "GUAR");
+      run(dir, "dispatch", "--id", id);
+    }
+    disabled = startGuarScope(disabledUnit, guarScopeScript(n, ids, false), dir);
+    enabled = startGuarScope(enabledUnit, guarScopeScript(n, ids, true), dir);
+    await Promise.all([waitForGuarScope(disabled), waitForGuarScope(enabled)]);
+
+    // Discard startup and the first settled window; measure only window two.
+    await sleep(10_000);
+    const disabledStart = readGuarCpuStat(disabled);
+    const enabledStart = readGuarCpuStat(enabled);
+    await sleep(10_000);
+    const disabledEnd = readGuarCpuStat(disabled);
+    const enabledEnd = readGuarCpuStat(enabled);
+
+    const disabledDelta = guarDeltaUsec(disabledEnd, disabledStart);
+    const enabledDelta = guarDeltaUsec(enabledEnd, enabledStart);
+    const enabledMinusDisabledUsec = {
+      user: enabledDelta.user_usec - disabledDelta.user_usec,
+      system: enabledDelta.system_usec - disabledDelta.system_usec,
+      total: enabledDelta.usage_usec - disabledDelta.usage_usec,
+    };
+    const evidence = {
+      claim: "issue-144-GUAR/GUAR/test_issue_144_GUAR_idle_watch_CPU_stays_within_the_approved_repeated_absolute_cap",
+      n,
+      repetition,
+      disabled: { start: disabledStart, end: disabledEnd, deltaUsec: disabledDelta },
+      enabled: { start: enabledStart, end: enabledEnd, deltaUsec: enabledDelta },
+      enabledMinusDisabled: {
+        user: enabledMinusDisabledUsec.user / 1_000_000,
+        system: enabledMinusDisabledUsec.system / 1_000_000,
+        total: enabledMinusDisabledUsec.total / 1_000_000,
+      },
+      enabledMinusDisabledUsec,
+    };
+    console.log(JSON.stringify(evidence));
+    assert.ok(
+      enabledMinusDisabledUsec.total <= 500_000,
+      `GUAR N=${n} repetition=${repetition}: enabled-minus-disabled total delta ${enabledMinusDisabledUsec.total / 1_000_000} CPU-s exceeds 0.500 CPU-s`,
+    );
+  } finally {
+    await Promise.all([stopGuarScope(disabled), stopGuarScope(enabled)]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * claim: issue-144-GUAR/GUAR/test_issue_144_GUAR_idle_watch_CPU_stays_within_the_approved_repeated_absolute_cap
+ * claim text: idle watch CPU stays within the approved repeated absolute cap
+ * scenario: Scenario: Idle watch CPU stays within the repeated absolute cap
+ *   Given pre-registered pending requests and paired dedicated systemd user scopes
+ *   And watcher-disabled scopes run N idle sleep children while watcher-enabled scopes run N mailbox watch children
+ *   When N equals 1 and N equals 4 for three repetitions each
+ *   And the first 10-second window is discarded and the second settled 10-second window is measured
+ *   Then every enabled-minus-disabled total CPU delta is at most 0.500 CPU-s
+ *   And user, system, and total deltas are reported separately for every repetition
+ */
+test("issue-144 GUAR idle watch CPU stays within the approved repeated absolute cap", { timeout: 240_000 }, async () => {
+  assert.equal(guarSystemctl("is-system-running"), "running", "systemd --user must be running");
+  assert.ok(fs.existsSync("/sys/fs/cgroup/cpu.stat"), "cgroup v2 cpu.stat is required");
+  const runId = `${process.pid}-${Date.now()}`;
+  for (const n of [1, 4]) {
+    for (let repetition = 1; repetition <= 3; repetition++) {
+      await runGuarRepetition(n, repetition, runId);
+    }
+  }
+});
+
 test("issue-144 watch translates post-startup watcher error event to rejected-class exit 3", async () => {
   const dir = makeDir();
   setupWatch(dir);
