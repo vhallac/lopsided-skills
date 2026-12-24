@@ -4,9 +4,10 @@
 // resume, rebind, cancel. Delivery is exactly-once to the registered
 // requester identity, guarded by pause and explicit rebind.
 
-import { watch } from "node:fs";
+import { watch, realpathSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { StoreError, isPending, list, load, recordPath, save, storeDir, withLock } from "./lib/store.mjs";
 
 export const STATUS_VOCABULARY = ["DONE", "NEEDS_INPUT", "BLOCKED", "FAILED"];
@@ -15,6 +16,7 @@ const STATUS_EXIT = { usage: 2, rejected: 3, notFound: 4 };
 const WATCH_TIMEOUT_EXIT = 5;
 const WATCH_RELOAD_MS = 2_000;
 const WATCH_DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 2147483647;
 
 // A failure raised inside a locked command body: the lock's finally clause
 // runs before main's catch maps it to stderr + exit (process.exit inside the
@@ -116,7 +118,11 @@ function rejectUnknownOptions(command, opts) {
   }
 }
 
-async function watchRecord(dir, requestId, timeoutMs) {
+export async function watchRecord(dir, requestId, timeoutMs, {
+  setTimeoutImpl = setTimeout,
+  setIntervalImpl = setInterval,
+  watchImpl = watch,
+} = {}) {
   const initial = await load(dir, requestId);
   if (!initial) throw new CommandExit(STATUS_EXIT.notFound, `no request "${requestId}"`);
   if (initial.reply) return initial;
@@ -175,15 +181,15 @@ async function watchRecord(dir, requestId, timeoutMs) {
       // Test-only seam: suppress directory events to exercise the reload fallback.
       watcher = process.env.MAILBOX_WATCH_TEST_NO_FS_EVENTS === "1"
         ? null
-        : watch(dir, { persistent: true }, onEvent);
+        : watchImpl(dir, { persistent: true }, onEvent);
       watcher?.on("error", (err) => finish(err));
     } catch (err) {
       finish(err);
       return;
     }
 
-    reloadTimer = setInterval(() => void reload(), WATCH_RELOAD_MS);
-    deadlineTimer = setTimeout(() => {
+    reloadTimer = setIntervalImpl(() => void reload(), WATCH_RELOAD_MS);
+    deadlineTimer = setTimeoutImpl(() => {
       // Settle a reply racing the deadline through the same atomic read path.
       void reload().then(() => {
         if (!settled) {
@@ -448,6 +454,9 @@ async function main(argv) {
       if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || opts.timeout === "") {
         fail(STATUS_EXIT.usage, "--timeout must be a non-negative finite number");
       }
+      if (timeoutMs > MAX_TIMEOUT_MS) {
+        fail(STATUS_EXIT.usage, "--timeout must not exceed 2147483647 ms (2^31-1)");
+      }
       const record = await watchRecord(dir, opts.id, timeoutMs);
       console.log(JSON.stringify(record, null, 2));
       break;
@@ -471,14 +480,25 @@ async function main(argv) {
   }
 }
 
-main(process.argv.slice(2)).catch((err) => {
-  if (err instanceof CommandExit) {
-    console.error(`mailbox: ${err.message}`);
-    process.exit(err.code);
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
   }
-  if (err instanceof StoreError) {
-    console.error(`mailbox: ${err.message}`);
-    process.exit(err.exit ?? STATUS_EXIT.usage);
-  }
-  throw err;
-});
+}
+
+if (isMainModule()) {
+  main(process.argv.slice(2)).catch((err) => {
+    if (err instanceof CommandExit) {
+      console.error(`mailbox: ${err.message}`);
+      process.exit(err.code);
+    }
+    if (err instanceof StoreError) {
+      console.error(`mailbox: ${err.message}`);
+      process.exit(err.exit ?? STATUS_EXIT.usage);
+    }
+    throw err;
+  });
+}

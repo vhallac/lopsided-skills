@@ -9,6 +9,8 @@
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 import { resolvePane } from "./identity.mjs";
 
+export const MAX_TIMEOUT_MS = 2147483647;
+
 export class WaitError extends Error {
   constructor(message, { kind = "error" } = {}) {
     super(message);
@@ -75,6 +77,9 @@ export async function waitForOutcome({
     );
   }
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new WaitError("timeoutMs must be a non-negative number");
+  if (timeoutMs > MAX_TIMEOUT_MS) {
+    throw new WaitError("timeoutMs must not exceed 2147483647 ms (2^31-1)");
+  }
 
   // R1.F7: a hung mailbox child is killed by runMailbox's child timeout and
   // surfaces here as a timed-out RequestError — map it to a WaitError so the

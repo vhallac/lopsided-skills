@@ -95,6 +95,11 @@ command. `agent_wait` maps that timeout to its non-consuming timeout result.
 watches the exact request record with directory `fs.watch` and an approximately
 two-second reload fallback. It does not consume or mutate the request.
 
+The supported watch timeout range is 0 through 2147483647 ms (2^31-1), inclusive.
+Larger CLI values are usage errors (exit 2) before a watcher starts. The public
+`waitForOutcome`/`agent_wait` timeout has the same maximum; larger values raise
+`WaitError` before a watcher starts.
+
 ### Manual watcher CPU acceptance
 
 The operator explicitly waives `issue-144-GUAR/GUAR` for this remediation; it

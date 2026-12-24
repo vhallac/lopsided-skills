@@ -21,6 +21,7 @@ Decision 020 reconciles those constraints for the internal watch contract.
   Existing `list`/`show`/`load`/`consume` behavior and their exit vocabulary
   remain governed by decision 012. Exit 5 is watch-only, and `agent_wait` maps
   it to its timeout result.
+- **Supported timeout maximum.** The watch CLI and public `waitForOutcome`/`agent_wait` accept 0 through 2147483647 ms (2^31-1), inclusive. Larger CLI values are usage exit 2; larger public values raise `WaitError` before a watcher starts. The inclusive boundary is tested with an injectable timer/clock and no multi-day wait.
 - **Watch mechanism.** A watch uses directory `fs.watch` filtered to the exact
   `<id>.json` record plus an approximately two-second reload fallback. It
   re-reads through the existing atomic store read path. Empty reloads,

@@ -398,7 +398,11 @@ export function createTools(options = {}) {
         type: "object",
         properties: {
           requestId: { type: "string", description: "Request id to wait on" },
-          timeoutMs: { type: "number", description: "Maximum time to block, milliseconds" },
+          timeoutMs: {
+            type: "number",
+            maximum: 2147483647,
+            description: "Maximum time to block, milliseconds (0 to 2147483647; larger values are rejected)",
+          },
         },
         required: ["requestId"],
       },

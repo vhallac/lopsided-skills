@@ -407,3 +407,62 @@ test("R1.F7: waitForOutcome surfaces a timed-out child as WaitError; other rejec
     (err) => !(err instanceof WaitError) && /boom/.test(err.message),
   );
 });
+
+/**
+ * claim: pr-145-review-r1-SC-1/PR145:R1.F3/test_wait_for_outcome_accepts_maximum_timeout
+ * claim text: a public wait timeout of 2147483647 ms is accepted without Node timer overflow
+ * scenario: Scenario: Supported timeout boundary is explicit
+ *   Given a pending request and an injectable clock/timer seam
+ *   When the requested timeout is 2147483647
+ *   Then the observed result is accepted without Node timer overflow
+ *   And no real multi-day wait is required
+ */
+test("R1.F3: waitForOutcome accepts the maximum injectable timeout boundary", async () => {
+  const { mailboxDir, requestId } = await setup();
+  let observedTimeout;
+
+  const result = await waitForOutcome({
+    mailboxDir,
+    requestId,
+    requesterIdentity: "sess-requester-a",
+    timeoutMs: 2147483647,
+    nowImpl: () => 0,
+    blockUntilReplyImpl: async ({ timeoutMs }) => {
+      observedTimeout = timeoutMs;
+      return { code: 5, stdout: "", stderr: "watch timed out" };
+    },
+  });
+
+  assert.equal(result.status, "timeout");
+  assert.equal(observedTimeout, 2147483647);
+});
+
+/**
+ * claim: pr-145-review-r1-SC-1/PR145:R1.F3/test_wait_for_outcome_rejects_above_maximum_timeout
+ * claim text: a public wait timeout of 2147483648 ms raises WaitError before a watcher starts
+ * scenario: Scenario: Supported timeout boundary is explicit
+ *   Given a pending request and an injectable clock/timer seam
+ *   When the requested timeout is 2147483648
+ *   Then the observed result is usage rejection before a watcher starts
+ *   And no real multi-day wait is required
+ */
+test("R1.F3: waitForOutcome rejects above the maximum before watcher start", async () => {
+  const { mailboxDir, requestId } = await setup();
+  let watcherStarted = false;
+
+  await assert.rejects(
+    waitForOutcome({
+      mailboxDir,
+      requestId,
+      requesterIdentity: "sess-requester-a",
+      timeoutMs: 2147483648,
+      nowImpl: () => 0,
+      blockUntilReplyImpl: async () => {
+        watcherStarted = true;
+        return { code: 5, stdout: "", stderr: "watch timed out" };
+      },
+    }),
+    (err) => err instanceof WaitError && /2147483647/.test(err.message),
+  );
+  assert.equal(watcherStarted, false);
+});

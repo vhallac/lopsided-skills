@@ -15,6 +15,7 @@ import path from "node:path";
 const CLI = new URL("../mailbox.mjs", import.meta.url).pathname;
 
 import { promisify } from "node:util";
+import { watchRecord } from "../mailbox.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -937,4 +938,56 @@ test("issue-144 watch detects a normal filesystem-event reply within 250 ms", as
   } finally {
     await stopWatch(watch);
   }
+});
+
+/**
+ * claim: pr-145-review-r1-SC-1/PR145:R1.F3/test_mailbox_watch_accepts_maximum_timeout
+ * claim text: a timeout of 2147483647 ms is accepted without Node timer overflow
+ * scenario: Scenario: Supported timeout boundary is explicit
+ *   Given a pending request and an injectable clock/timer seam
+ *   When the requested timeout is 2147483647
+ *   Then the observed result is accepted without Node timer overflow
+ *   And no real multi-day wait is required
+ */
+test("issue-144 watch accepts the maximum injectable timeout boundary", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  let observedTimeout;
+  const fakeWatcher = { on() {}, close() {} };
+
+  await assert.rejects(
+    watchRecord(dir, "r1", 2147483647, {
+      watchImpl: () => fakeWatcher,
+      setIntervalImpl: () => null,
+      setTimeoutImpl: (callback, timeoutMs) => {
+        observedTimeout = timeoutMs;
+        queueMicrotask(callback);
+        return null;
+      },
+    }),
+    (err) => err.code === 5 && /timed out/.test(err.message),
+  );
+  assert.equal(observedTimeout, 2147483647);
+});
+
+/**
+ * claim: pr-145-review-r1-SC-1/PR145:R1.F3/test_mailbox_watch_rejects_above_maximum_timeout
+ * claim text: a timeout of 2147483648 ms is rejected as usage exit 2 before a watcher starts
+ * scenario: Scenario: Supported timeout boundary is explicit
+ *   Given a pending request and an injectable clock/timer seam
+ *   When the requested timeout is 2147483648
+ *   Then the observed result is usage rejection before a watcher starts
+ *   And no real multi-day wait is required
+ */
+test("issue-144 watch rejects a timeout above the maximum before watcher start", () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+  const err = runExpectFailure(dir, "watch", "--id", "r1", "--timeout", "2147483648");
+
+  assert.equal(err.status, 2);
+  assert.match(err.stderr, /2147483647/);
+  assert.equal(err.stdout, "");
+  assert.doesNotMatch(err.stderr, /TimeoutOverflowWarning|timed out/);
+  assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
 });
