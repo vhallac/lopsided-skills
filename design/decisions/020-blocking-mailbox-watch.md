@@ -35,10 +35,11 @@ initial-show, one-watch, final-show contract below.
   re-probe and consumes/returns through the existing consume, error, and
   request lifecycle. It does not repeatedly spawn polling children. The watch
   child is exempt from the ordinary 30-second per-invocation child timeout.
-  Abort kills the watcher with SIGKILL and returns `cancelled` without
-  consuming; timeout returns `status: timeout` without consuming. An
-  injectable block-until-reply seam supports deterministic fake-reply and
-  fake-timeout tests.
+  Abort kills the watcher with SIGKILL and returns `cancelled` without an
+  outcome; if consume is in flight, consumption may already have committed
+  and is not rolled back. Timeout returns `status: timeout` without
+  consuming. An injectable block-until-reply seam supports deterministic
+  fake-reply and fake-timeout tests.
 - **Timing and resource contract.** Normal filesystem-event reply detection
   is required within 250 ms. Missed-event recovery is separately verified
   against the approximately two-second fallback; 250 ms is not a worst-case
@@ -54,6 +55,24 @@ initial-show, one-watch, final-show contract below.
   terminal cancel remain unchanged. Extension state remains namespaced as
   specified by decision 016, and decision 010's claim-record rules remain
   unchanged.
+
+## Abort/consume arbitration
+
+- **Result arbitration.** When abort is observed while `consume` is in flight
+  or before its result is processed, abort wins result arbitration. The wait
+  returns `cancelled` without an outcome; it does not return the consume
+  result.
+- **Commit is independent of cancellation.** Consume and abort are not
+  atomic. Consumption may already have committed when abort is observed. A
+  committed delivery is not rolled back, and the record retains its
+  exactly-once delivered history. If abort wins before commitment, no
+  delivered attempt is recorded.
+- **Recovery.** A later un-aborted wait returns the persisted outcome
+  without another delivery after a committed consume. The request is not
+  cancelled by wait cancellation.
+- **Lock consequences.** Existing decision 013 stale-lock consequences remain
+  unchanged. An abort-killed consume may leave lock residue until the existing
+  stale-lock recovery bound; this contract adds no new locking guarantee.
 
 ## Manual F4/GUAR CPU acceptance
 

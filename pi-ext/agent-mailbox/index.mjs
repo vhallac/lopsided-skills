@@ -162,7 +162,7 @@ function waitExecute(options) {
           content: [
             {
               type: "text",
-              text: `wait cancelled for request ${params.requestId}: the wait returned without a result and nothing was consumed; the request stays pending and can be waited on later.`,
+              text: `wait cancelled for request ${params.requestId}: the wait returned without an outcome; consumption may already have committed; the request stays pending and can be waited on later.`,
             },
           ],
           details: { tool: "agent_wait", requestId: params.requestId, status: "cancelled" },
