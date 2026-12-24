@@ -290,7 +290,7 @@ test("agent_cancel tool aborts a blocked agent_wait; the request survives (RC-3)
   // poll; give the event loop a tick, then cancel.
   await new Promise((resolve) => setImmediate(resolve));
   const cancelResult = await cancel.execute("call-2", { requestId });
-  assert.match(cancelResult.content[0].text, /stays pending and can be waited on later/);
+  assert.match(cancelResult.content[0].text, /consumption may already have committed/);
 
   const waitResult = await waitPromise;
   assert.equal(waitResult.details.status, "cancelled", "wait returned without a result");

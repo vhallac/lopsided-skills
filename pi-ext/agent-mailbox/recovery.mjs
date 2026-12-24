@@ -7,9 +7,12 @@
 // inspection, pause, and resume go through `mailbox list/show/pause/resume`.
 // Cancelling a WAIT is in-process only: it aborts the extension's active
 // watcher; it NEVER calls `mailbox cancel`, which would cancel the request
-// itself and destroy the reply obligation (a cancelled record binds no outcome). After
-// a wait cancel the request stays pending and a later agent_wait still
-// receives the outcome (EXT-4c unchanged).
+// itself and destroy the reply obligation (a cancelled record binds no outcome).
+// Watch-abort/timeout paths do not consume. If abort is observed while consume
+// is in flight, consumption may already have committed; the request is not
+// cancelled, committed delivery is retained, and a later agent_wait returns
+// the persisted outcome without another delivery; otherwise the request
+// remains pending (EXT-4c unchanged).
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 /** In-process registry of active agent_wait watchers, keyed by requestId. */
@@ -35,11 +38,13 @@ export function unregisterActiveWait(requestId, controller) {
 
 /**
  * Cancel a BLOCKED WAIT for requestId (RC-3): aborts the in-process watcher
- * so the wait returns without a result, without consuming the reply
- * and without touching the request itself. Returns
+ * so the wait returns without a result. Watch-abort/timeout paths do not
+ * consume. If abort is observed while consume is in flight, consumption may
+ * already have committed; the request is not cancelled, committed delivery
+ * is retained, and a later wait returns the persisted outcome without another
+ * delivery; otherwise the request remains pending. Returns
  * { cancelled: true, hadActiveWait: true } when a wait was aborted, or
- * { cancelled: false, hadActiveWait: false } when nothing was blocked —
- * the request itself stays pending either way.
+ * { cancelled: false, hadActiveWait: false } when nothing was blocked.
  */
 export function cancelWait(requestId) {
   const controller = activeWaits.get(requestId);

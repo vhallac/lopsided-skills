@@ -141,8 +141,9 @@ function waitExecute(options) {
         options.requesterIdentity ??
         (await resolveRequesterIdentity({ mailboxDir, paneName }));
       // RC-3: the wait is cancellable in-process. The AbortController is
-      // registered so agent_cancel can abort the active watcher; the
-      // request itself is never touched.
+      // registered so agent_cancel can abort the active watcher; wait
+      // cancellation does not cancel the request or roll back a committed
+      // delivery.
       const controller = new AbortController();
       registerActiveWait(params.requestId, controller);
       let result;
@@ -162,7 +163,7 @@ function waitExecute(options) {
           content: [
             {
               type: "text",
-              text: `wait cancelled for request ${params.requestId}: the wait returned without an outcome; consumption may already have committed; the request stays pending and can be waited on later.`,
+              text: `wait cancelled for request ${params.requestId}: the wait returned without an outcome; abort wins result arbitration; consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending.`,
             },
           ],
           details: { tool: "agent_wait", requestId: params.requestId, status: "cancelled" },
@@ -359,7 +360,7 @@ function cancelExecute(options) {
         content: [
           {
             type: "text",
-            text: `cancelled the blocked wait for request ${params.requestId}: it returns without a result. The request stays pending and can be waited on later.`,
+            text: `cancelled the blocked wait for request ${params.requestId}: it returns without a result; abort wins result arbitration; consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending.`,
           },
         ],
         details: { tool: "agent_cancel", requestId: params.requestId, cancelled: true },
@@ -491,7 +492,7 @@ export function createTools(options = {}) {
     name: "agent_cancel",
     label: "Agent Cancel",
     description:
-      "Cancel a blocked agent_wait for a requestId (RC-3): the wait returns without a result; the request itself stays pending and can be waited on later. This does NOT cancel the request.",
+      "Cancel a blocked agent_wait for a requestId (RC-3): the wait returns without a result; abort wins result arbitration and consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending. This does NOT cancel the request.",
     parameters: {
       type: "object",
       properties: {

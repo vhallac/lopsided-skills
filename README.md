@@ -159,7 +159,7 @@ Tools:
 | Tool | What it does |
 |---|---|
 | `agent_request` | Register + dispatch a request to a worker pane; returns a `requestId` immediately with a reply obligation. Unknown or unbound worker panes are rejected before any store mutation. |
-| `agent_wait` | Block through an initial `mailbox show`, one internal `mailbox watch` child for the remaining deadline, and a final `show` re-probe (no recurring spawn-polling or LLM rounds); return the outcome through the existing consume path, or return a timeout/cancellation without consuming the reply. |
+| `agent_wait` | Block through an initial `mailbox show`, one internal `mailbox watch` child for the remaining deadline, and a final `show` re-probe (no recurring spawn-polling or LLM rounds); return the outcome through the existing consume path, return a timeout without consuming the reply, or return a cancellation without an outcome. Abort wins result arbitration; consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending. |
 | `agent_reply` | Worker side: submit a `status` (`DONE`, `NEEDS_INPUT`, `BLOCKED`, `FAILED`) and `report` for a dispatched `requestId`. Replies from an identity other than the dispatched worker are rejected. |
 | `agent_rebind` | After a pane restart, bind the pane's pending requests from the old session identity to the replacement session — both as requester (requests the pane sent) and as worker (requests dispatched to it, so the replacement can reply). |
 
@@ -178,7 +178,7 @@ Recovery controls (operator- and agent-facing):
 | `agent_list` | Inspect pending requests and undelivered replies. |
 | `agent_pause` | Hold automatic delivery for a request; replies become inspectable state, not lost. |
 | `agent_resume` | Release held delivery; the reply goes out on the next wait or probe. |
-| `agent_cancel` | Cancel a blocked `agent_wait` — the wait returns without a result, the request stays pending and can be waited on later. |
+| `agent_cancel` | Cancel a blocked `agent_wait` — the wait returns without a result; abort wins result arbitration and consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending. |
 
 ## Installation
 

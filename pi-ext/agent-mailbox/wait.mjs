@@ -53,7 +53,12 @@ async function defaultBlockUntilReply({
  *   once; a second consume is a mailbox-side no-op) and returns the reply.
  * - On timeout: returns { status: "timeout" } without any consume — the
  *   request stays pending (EXT-4c).
- * - Abort kills the watcher with SIGKILL and returns cancelled without consume.
+ * - Abort kills the watcher with SIGKILL and returns cancelled without an
+ *   outcome; abort wins result arbitration. Watch-abort/timeout paths do not
+ *   consume. If consume is in flight, consumption may already have committed;
+ *   the request is not cancelled, committed delivery is retained, and a later
+ *   wait returns the persisted outcome without another delivery; otherwise the
+ *   request remains pending.
  * - Unknown requestId surfaces as WaitError kind "not-found" (exit 4).
  * Returns { status: "outcome", requestId, reply, delivered } on success.
  */
@@ -139,8 +144,11 @@ export async function waitForOutcome({
   };
 
   const deadline = nowImpl() + timeoutMs;
-  // RC-3: a cancelled wait returns without a result. If consume was blocked,
-  // the request stays pending; an already-committed delivery is not rolled back.
+  // RC-3: a cancelled wait returns without a result. Watch-abort/timeout paths
+  // do not consume; if consume is in flight, consumption may already have
+  // committed. The request is not cancelled, committed delivery is not rolled
+  // back, and a later wait returns the persisted outcome without another
+  // delivery; otherwise the request remains pending.
   if (signal?.aborted) return { status: "cancelled", requestId };
   let record = await showRecord();
   if (signal?.aborted) return { status: "cancelled", requestId };
