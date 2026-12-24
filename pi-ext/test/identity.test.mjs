@@ -200,7 +200,6 @@ test("EXT-4/EXT-4d: new session reusing a pane name never receives the old sessi
         requestId,
         requesterIdentity: "sess-2",
         timeoutMs: 1_000,
-        pollMs: 20,
       }),
     (err) => err instanceof WaitError && /explicit rebind required/.test(err.message)
   );

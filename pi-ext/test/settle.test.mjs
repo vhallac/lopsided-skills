@@ -57,7 +57,6 @@ test("EXT-3/EXT-3a: worker settle without reply resolves the pending wait with '
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
   });
   assert.equal(result.status, "outcome");
   assert.equal(result.reply.status, "FAILED");

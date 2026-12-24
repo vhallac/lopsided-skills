@@ -168,7 +168,6 @@ test("RC-3/3: cancel aborts the blocked wait; the request stays pending", async 
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
     signal: controller.signal,
   });
   const cancelled = cancelWait(requestId);
@@ -196,7 +195,6 @@ test("RC-3/3: cancel aborts the blocked wait; the request stays pending", async 
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
   });
   assert.equal(later.status, "outcome");
   assert.equal(later.reply.report, "delivered after cancel");
@@ -272,7 +270,6 @@ test("agent_pause/agent_resume tool round-trip holds then releases a reply (RC-2
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
   });
   assert.equal(outcome.status, "outcome");
   assert.equal(outcome.reply.report, "tool-level hold");
