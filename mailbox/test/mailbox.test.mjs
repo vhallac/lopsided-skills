@@ -729,7 +729,7 @@ test("list is empty before any registration and filters by pending", () => {
 });
 
 /**
- * claim: issue-144-SC-2/SC-2
+ * claim: issue-144-SC-2/2/test_issue_144_watch_returns_an_already_persisted_outcome_immediately
  * claim text: checks whether the outcome is already persisted; the outcome is returned
  * scenario: Scenario: Already persisted outcome returns without blocking
  *   Given a request whose outcome is already persisted
@@ -737,7 +737,7 @@ test("list is empty before any registration and filters by pending", () => {
  *   Then the outcome is returned immediately without blocking
  */
 /**
- * claim: issue-144-EXT-2/EXT-2
+ * claim: issue-144-EXT-2/E2/test_issue_144_watch_returns_an_already_persisted_outcome_immediately
  * claim text: outcome predates wait and returns immediately
  * scenario: Scenario: Already persisted outcome returns without blocking
  *   Given a request whose outcome is already persisted
@@ -757,7 +757,7 @@ test("issue-144 watch returns an already-persisted outcome immediately", () => {
 });
 
 /**
- * claim: issue-144-EXT-1/EXT-1
+ * claim: issue-144-EXT-1/E1/test_issue_144_watch_on_an_unknown_id_returns_not_found_exit_4
  * claim text: unknown requestId surfaces not-found/exit 4
  * scenario: Scenario: Unknown request surfaces not-found
  *   Given no request exists with the requested id
@@ -773,7 +773,7 @@ test("issue-144 watch on an unknown id returns not-found exit 4", () => {
 });
 
 /**
- * claim: issue-144-SC-3/deadline
+ * claim: issue-144-SC-3/3/test_issue_144_watch_deadline_returns_exit_5_without_consume
  * claim text: blocks until the reply is persisted, at approximately zero recurring CPU cost
  * scenario: Scenario: Deadline returns timeout without consume
  *   Given a wait is blocked and no outcome is persisted
@@ -782,7 +782,7 @@ test("issue-144 watch on an unknown id returns not-found exit 4", () => {
  *   And the request remains pending without being consumed
  */
 /**
- * claim: issue-144-EXT-3/EXT-3
+ * claim: issue-144-EXT-3/E3/test_issue_144_watch_deadline_returns_exit_5_without_consume
  * claim text: deadline returns timeout exit 5 without consume
  * scenario: Scenario: Deadline returns timeout without consume
  *   Given a wait is blocked and no outcome is persisted
@@ -803,7 +803,7 @@ test("issue-144 watch deadline returns exit 5 without consume", () => {
 });
 
 /**
- * claim: issue-144-SC-3/reply-arrival
+ * claim: issue-144-SC-3/3/test_issue_144_watch_returns_a_reply_persisted_during_blocking
  * claim text: blocks until the reply is persisted, at approximately zero recurring CPU cost
  * scenario: Scenario: Reply during a blocked wait is consumed and returned
  *   Given a dispatched request with no outcome persisted
@@ -812,7 +812,7 @@ test("issue-144 watch deadline returns exit 5 without consume", () => {
  *   And the outcome is consumed exactly once
  */
 /**
- * claim: issue-144-SC-4/reply-arrival
+ * claim: issue-144-SC-4/4/test_issue_144_watch_returns_a_reply_persisted_during_blocking
  * claim text: reply persists; system consumes it and returns the outcome
  * scenario: Scenario: Reply during a blocked wait is consumed and returned
  *   Given a dispatched request with no outcome persisted
@@ -846,7 +846,7 @@ test("issue-144 watch returns a reply persisted during blocking", async () => {
 });
 
 /**
- * claim: issue-144-SC-3/empty-fallback
+ * claim: issue-144-SC-3/3/test_issue_144_watch_empty_fallback_and_unrelated_files_stay_blocked_until_reply
  * claim text: an empty reload leaves the watch blocked and no outcome is consumed
  * scenario: Scenario: Empty reload does not end a blocked wait
  *   Given a wait is blocked and no outcome is persisted
@@ -884,7 +884,7 @@ test("issue-144 watch empty fallback and unrelated files stay blocked until repl
 });
 
 /**
- * claim: issue-144-SC-3/missed-event
+ * claim: issue-144-SC-3/3/test_issue_144_watch_recovers_a_missed_filesystem_event_through_reload
  * claim text: a missed filesystem event is recovered by the reload fallback
  * scenario: Scenario: Missed filesystem event is recovered within 2 seconds
  *   Given a wait is blocked and the reply's filesystem event is not delivered
@@ -906,6 +906,34 @@ test("issue-144 watch recovers a missed filesystem event through reload", async 
     assert.equal(JSON.parse(result.stdout).reply.status, "DONE");
     assert.ok(elapsed >= 1000, `expected fallback recovery, got ${elapsed}ms`);
     assert.ok(elapsed < 3000, `fallback recovery took ${elapsed}ms`);
+    assert.equal(JSON.parse(run(dir, "show", "--id", "r1")).delivered, false);
+  } finally {
+    await stopWatch(watch);
+  }
+});
+
+/**
+ * claim: issue-144-EXT-5/E5/test_issue_144_watch_detects_a_normal_filesystem_event_reply_within_250_ms
+ * claim text: a reply persisted during a blocked wait is detected through its normal filesystem event within 250 ms
+ * scenario: Scenario: Normal filesystem-event reply detection stays within 250 ms
+ *   Given a wait is blocked on a pending request
+ *   When a reply persists and its normal filesystem event is delivered
+ *   Then the outcome is returned within 250 ms
+ */
+test("issue-144 watch detects a normal filesystem-event reply within 250 ms", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const watch = startWatch(dir, "r1", 5000);
+  try {
+    await sleep(200);
+    assertWatchRunning(watch, "normal filesystem event");
+    run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE");
+    const started = Date.now();
+    const result = await closedWithin(watch, 1000);
+    const elapsed = Date.now() - started;
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).reply.status, "DONE");
+    assert.ok(elapsed <= 250, `normal filesystem-event reply took ${elapsed}ms`);
     assert.equal(JSON.parse(run(dir, "show", "--id", "r1")).delivered, false);
   } finally {
     await stopWatch(watch);

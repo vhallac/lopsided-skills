@@ -47,7 +47,7 @@ async function setup() {
  *     Then the wait returns the outcome carrying exactly that status and report
  */
 /**
- * claim: issue-144-SC-3/SC-3/reply-during-blocked-wait
+ * claim: issue-144-SC-3/3/reply-during-blocked-wait
  * claim text: a pending wait remains blocked until a reply or deadline
  * scenario: Scenario: Reply during a blocked wait is consumed and returned
  *   Given a dispatched request with no outcome persisted
@@ -56,7 +56,7 @@ async function setup() {
  *   And the outcome is consumed exactly once
  */
 /**
- * claim: issue-144-SC-4/SC-4/reply-during-blocked-wait
+ * claim: issue-144-SC-4/4/reply-during-blocked-wait
  * claim text: the persisted reply is consumed and returned through agent_wait
  * scenario: Scenario: Reply during a blocked wait is consumed and returned
  *   Given a dispatched request with no outcome persisted
@@ -132,7 +132,7 @@ test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", 
  *     Then the wait returns immediately with the already-persisted outcome
  */
 /**
- * claim: issue-144-SC-2/SC-2/outcome-persisted-before-wait
+ * claim: issue-144-SC-2/2/outcome-persisted-before-wait
  * claim text: checks whether the outcome is already persisted; the outcome is returned
  * scenario: Scenario: Already persisted outcome returns without blocking
  *   Given a request whose outcome is already persisted
@@ -140,7 +140,7 @@ test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", 
  *   Then the outcome is returned immediately without blocking
  */
 /**
- * claim: issue-144-EXT-2/EXT-2/outcome-persisted-before-wait
+ * claim: issue-144-EXT-2/E2/outcome-persisted-before-wait
  * claim text: an outcome that predates the wait returns immediately
  * scenario: Scenario: Already persisted outcome returns without blocking
  *   Given a request whose outcome is already persisted
@@ -183,7 +183,7 @@ test("EXT-2/EXT-2a: outcome persisted before the wait returns immediately, first
  *     outcome
  */
 /**
- * claim: issue-144-SC-3/SC-3/deadline-without-consume
+ * claim: issue-144-SC-3/3/deadline-without-consume
  * claim text: a pending wait blocks until a reply or deadline
  * scenario: Scenario: Deadline returns timeout without consume
  *   Given a wait is blocked and no outcome is persisted
@@ -192,7 +192,7 @@ test("EXT-2/EXT-2a: outcome persisted before the wait returns immediately, first
  *   And the request remains pending without being consumed
  */
 /**
- * claim: issue-144-EXT-3/EXT-3/deadline-without-consume
+ * claim: issue-144-EXT-3/E3/deadline-without-consume
  * claim text: deadline returns timeout without consuming the request
  * scenario: Scenario: Deadline returns timeout without consume
  *   Given a wait is blocked and no outcome is persisted
@@ -243,7 +243,7 @@ test("EXT-4/EXT-4c: timeout returns no-outcome without consuming; a later wait s
 });
 
 /**
- * claim: issue-144-EXT-4/EXT-4/abort-during-watch
+ * claim: issue-144-EXT-4/E4/abort-during-watch
  * claim text: aborting a blocked wait leaves the request pending and unconsumed
  * scenario: Scenario: Cancel a blocked wait
  *   Given a wait is blocked on a pending request
