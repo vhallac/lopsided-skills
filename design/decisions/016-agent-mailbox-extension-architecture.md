@@ -50,9 +50,9 @@ extension-only state (the pane → session identity bindings) lives.
 
 ## Amendment by 020 (issue #144, 2026-12-23)
 
-amended (by 020): `agent_wait` replaces the bounded `mailbox show` poll loop
-with an initial `show`, one internal `mailbox watch` child for the remaining
-deadline, and a final `show` re-probe before the existing consume/error path.
+amended (by 020): `agent_wait` replaces its former bounded `mailbox show`
+design with an initial `show`, one internal `mailbox watch` child for the
+remaining deadline, and a final `show` before the existing consume/error path.
 The subprocess CLI boundary, namespaced extension state, and decisions 011,
 013, and 014 remain unchanged; see decision 020 for watch exit 5 and abort
 semantics.

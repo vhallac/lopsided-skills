@@ -127,10 +127,10 @@ function replyExecute(options) {
 }
 
 /**
- * Real agent_wait execute (unit-004). Blocks in-extension (bounded poll loop
- * over mailbox state — never an LLM round) until the outcome is available,
- * consumes it exactly once, or returns "no outcome yet" on timeout without
- * consuming (EXT-4c: the request stays pending).
+ * Real agent_wait execute (unit-004). Blocks in-extension through an initial
+ * show, one watch child, and a final show (never an LLM round) until the
+ * outcome is available, consumes it exactly once, or returns "no outcome yet"
+ * on timeout without consuming (EXT-4c: the request stays pending).
  */
 function waitExecute(options) {
   return async (_toolCallId, params) => {
@@ -141,7 +141,7 @@ function waitExecute(options) {
         options.requesterIdentity ??
         (await resolveRequesterIdentity({ mailboxDir, paneName }));
       // RC-3: the wait is cancellable in-process. The AbortController is
-      // registered so agent_cancel can abort the blocked poll loop; the
+      // registered so agent_cancel can abort the active watcher; the
       // request itself is never touched.
       const controller = new AbortController();
       registerActiveWait(params.requestId, controller);
@@ -553,8 +553,9 @@ export default function agentMailboxExtension(pi, options = {}) {
   pi.on("session_shutdown", () => {
     // Settle detection (unit-006, EXT-3a): on shutdown, settle dispatched
     // requests this pane owns without a reply — "stopped without a result",
-    // never DONE. Pending waits resolve on their next poll; queued follow-up
-    // deliveries pick the outcome up at the next delivery probe.
+    // never DONE. Pending waits resolve through their watcher and final
+    // show; queued follow-up deliveries pick the outcome up at the next
+    // delivery probe.
     const paneName = options.paneName ?? resolvePaneName(options);
     settlePendingOnShutdown({ mailboxDir, workerPane: paneName }).catch(() => {
       // Best-effort: if the sweep fails, the request stays pending and

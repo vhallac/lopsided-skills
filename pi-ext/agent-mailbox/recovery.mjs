@@ -5,19 +5,19 @@
 //
 // Decision 011: the mailbox CLI is the only integration boundary —
 // inspection, pause, and resume go through `mailbox list/show/pause/resume`.
-// Cancelling a WAIT is in-process only: it aborts the extension's poll loop;
-// it NEVER calls `mailbox cancel`, which would cancel the request itself and
-// destroy the reply obligation (a cancelled record binds no outcome). After
+// Cancelling a WAIT is in-process only: it aborts the extension's active
+// watcher; it NEVER calls `mailbox cancel`, which would cancel the request
+// itself and destroy the reply obligation (a cancelled record binds no outcome). After
 // a wait cancel the request stays pending and a later agent_wait still
 // receives the outcome (EXT-4c unchanged).
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
-/** In-process registry of active agent_wait poll loops, keyed by requestId. */
+/** In-process registry of active agent_wait watchers, keyed by requestId. */
 const activeWaits = new Map();
 
 /**
  * Register an active wait's AbortController for requestId so a later
- * agent_cancel can abort the blocked poll loop. Multiple concurrent waits on
+ * agent_cancel can abort the active watcher. Multiple concurrent waits on
  * the same requestId overwrite the previous entry (last wait wins).
  */
 export function registerActiveWait(requestId, controller) {
@@ -34,8 +34,8 @@ export function unregisterActiveWait(requestId, controller) {
 }
 
 /**
- * Cancel a BLOCKED WAIT for requestId (RC-3): aborts the in-process poll
- * loop so the wait returns without a result, without consuming the reply
+ * Cancel a BLOCKED WAIT for requestId (RC-3): aborts the in-process watcher
+ * so the wait returns without a result, without consuming the reply
  * and without touching the request itself. Returns
  * { cancelled: true, hadActiveWait: true } when a wait was aborted, or
  * { cancelled: false, hadActiveWait: false } when nothing was blocked —

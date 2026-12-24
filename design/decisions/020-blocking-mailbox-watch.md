@@ -5,10 +5,10 @@
 ## Context
 
 Issue #144 requires a blocked wait to react to a persisted reply without
-recurring spawn-polling or burning idle CPU. Decision 016 currently describes
-`agent_wait` as a bounded subprocess poll loop on `mailbox show`, while
-decision 012 defines the existing CLI error vocabulary without a timeout exit.
-Decision 020 reconciles those constraints for the internal watch contract.
+recurring spawn-polling or burning idle CPU. Decision 016 originally used a
+bounded subprocess design; decision 012 defines the existing CLI error
+vocabulary without a timeout exit. Decision 020 replaces that design with the
+initial-show, one-watch, final-show contract below.
 
 ## Decision
 
@@ -86,8 +86,8 @@ Decision 020 reconciles those constraints for the internal watch contract.
 - Decision 012 is amended (by 020) only to add watch-only timeout exit 5;
   its existing fail-open discovery, addressed-corruption, usage-error, and
   not-found rules remain unchanged.
-- Decision 016 is amended (by 020) to replace the bounded `show` poll loop
-  with the initial-`show`, one-watcher, final-`show` sequence above. Its
+- Decision 016 is amended (by 020) to use the initial-`show`, one-watcher,
+  final-`show` sequence above instead of its former bounded `show` design. Its
   subprocess CLI integration and namespaced extension state remain unchanged.
 
 ## Consequences
