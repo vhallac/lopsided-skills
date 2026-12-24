@@ -84,9 +84,13 @@ export async function waitForOutcome({
   // R1.F7: a hung mailbox child is killed by runMailbox's child timeout and
   // surfaces here as a timed-out RequestError — map it to a WaitError so the
   // wait's error vocabulary stays intact. Other rejections propagate unchanged.
-  const run = async (args) => {
+  const run = async (args, runSignal) => {
     try {
-      return await runMailboxImpl({ mailboxDir, args });
+      return await runMailboxImpl({
+        mailboxDir,
+        args,
+        ...(runSignal ? { signal: runSignal } : {}),
+      });
     } catch (err) {
       if (err?.timedOut) throw new WaitError(err.message, { kind: "error" });
       throw err;
@@ -112,9 +116,16 @@ export async function waitForOutcome({
   const consumeRecord = async (record) => {
     // Outcome persisted (EXT-2a: may predate the wait). Consume delivers it
     // exactly once; a repeated consume is a mailbox-side no-op.
-    const consumed = await run([
-      "consume", "--id", requestId, "--requester", requesterIdentity,
-    ]);
+    let consumed;
+    try {
+      consumed = await run([
+        "consume", "--id", requestId, "--requester", requesterIdentity,
+      ], signal);
+    } catch (err) {
+      if (signal?.aborted) return { status: "cancelled", requestId };
+      throw err;
+    }
+    if (signal?.aborted) return { status: "cancelled", requestId };
     if (consumed.code !== 0) {
       const detail = (consumed.stderr || consumed.stdout).trim();
       throw new WaitError(`mailbox consume failed (exit ${consumed.code}): ${detail}`);
@@ -128,8 +139,8 @@ export async function waitForOutcome({
   };
 
   const deadline = nowImpl() + timeoutMs;
-  // RC-3: a cancelled wait returns without a result and without consuming —
-  // the request stays pending and a later wait still receives the outcome.
+  // RC-3: a cancelled wait returns without a result. If consume was blocked,
+  // the request stays pending; an already-committed delivery is not rolled back.
   if (signal?.aborted) return { status: "cancelled", requestId };
   let record = await showRecord();
   if (signal?.aborted) return { status: "cancelled", requestId };

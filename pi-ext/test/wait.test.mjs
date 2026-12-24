@@ -4,6 +4,7 @@
 // watcher without LLM rounds (MS-2), immediate return on an already-persisted
 // outcome (EXT-2a), and timeout without consuming (EXT-4c).
 
+import { spawn } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
@@ -25,6 +26,43 @@ async function setup() {
     requesterIdentity: "sess-requester-a",
   });
   return { mailboxDir, requestId };
+}
+
+async function startLockHolder(mailboxDir, requestId) {
+  const storeUrl = new URL("../../mailbox/lib/store.mjs", import.meta.url).href;
+  const holder = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+        import { withLock } from ${JSON.stringify(storeUrl)};
+        await withLock(${JSON.stringify(mailboxDir)}, ${JSON.stringify(requestId)}, async () => {
+          console.log("locked");
+          await new Promise((resolve) => process.stdin.once("data", resolve));
+        });
+      `,
+    ],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  holder.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const exited = new Promise((resolve) => holder.once("exit", resolve));
+  await new Promise((resolve, reject) => {
+    holder.stdout.once("data", resolve);
+    holder.once("error", reject);
+    holder.once("exit", (code) => {
+      reject(new Error("lock holder exited before locking (" + code + "): " + stderr));
+    });
+  });
+  return {
+    release: async () => {
+      holder.stdin.end("release");
+      await exited;
+    },
+  };
 }
 
 /**
@@ -465,4 +503,153 @@ test("R1.F3: waitForOutcome rejects above the maximum before watcher start", asy
     (err) => err instanceof WaitError && /2147483647/.test(err.message),
   );
   assert.equal(watcherStarted, false);
+});
+
+/**
+ * Claim block (issue #146, SC-1):
+ *   claim id: issue-146-SC-1/1
+ *   claim: issue-146-SC-1/1/abort-blocked-consume
+ *   scenario: Scenario: Abort while consume is blocked before commitment
+ *     Given a dispatched request with a persisted reply
+ *     And another process holds the request's per-request lock
+ *     When agent_wait starts consume and the wait is aborted before the lock is released
+ *     Then the wait settles with status cancelled before the lock is released
+ *     And no outcome is returned
+ *     When the external lock holder releases the lock
+ *     Then the record remains undelivered
+ *     And no delivered attempt is recorded
+ */
+test("issue-146 SC-1: abort while consume is blocked before commitment", async () => {
+  const { mailboxDir, requestId } = await setup();
+  await replyOutcome({
+    mailboxDir,
+    requestId,
+    status: "DONE",
+    report: "blocked consume",
+    workerIdentity: "sess-worker-b",
+  });
+  const holder = await startLockHolder(mailboxDir, requestId);
+  const controller = new AbortController();
+  let notifyConsumeStarted;
+  const consumeStarted = new Promise((resolve) => {
+    notifyConsumeStarted = resolve;
+  });
+  const notifyingRunner = (options) => {
+    const result = runMailbox(options);
+    if (options.args[0] === "consume") notifyConsumeStarted();
+    return result;
+  };
+  let waitPromise;
+  try {
+    waitPromise = waitForOutcome({
+      mailboxDir,
+      requestId,
+      requesterIdentity: "sess-requester-a",
+      timeoutMs: 5_000,
+      signal: controller.signal,
+      runMailbox: notifyingRunner,
+    });
+    waitPromise.catch(() => {});
+    await consumeStarted;
+    controller.abort();
+    let timer;
+    const earlyResult = await Promise.race([
+      waitPromise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), 2_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    assert.ok(earlyResult, "SC-1: wait did not settle cancelled before lock release");
+    assert.equal(earlyResult.status, "cancelled");
+    assert.equal(earlyResult.reply, undefined);
+  } finally {
+    await holder.release();
+    if (waitPromise) await waitPromise.catch(() => {});
+  }
+
+  const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
+  const record = JSON.parse(shown.stdout);
+  assert.equal(record.delivered, false);
+  assert.deepEqual(record.deliveryAttempts, []);
+});
+
+/**
+ * Claim block (issue #146, SC-2):
+ *   claim id: issue-146-SC-2/1
+ *   claim: issue-146-SC-2/1/abort-post-commit
+ *   scenario: Scenario: Abort after consume commits but before its result is processed
+ *     Given a dispatched request with a persisted reply
+ *     And consume has committed its delivery successfully
+ *     When abort is observed before waitForOutcome processes the consume result
+ *     Then the wait returns status cancelled without an outcome
+ *     And the record retains its exactly-once delivered history
+ *     And a later un-aborted wait returns the persisted outcome without another delivery
+ */
+test("issue-146 SC-2: abort after consume commits but before result processing", async () => {
+  const { mailboxDir, requestId } = await setup();
+  await replyOutcome({
+    mailboxDir,
+    requestId,
+    status: "DONE",
+    report: "post-commit abort",
+    workerIdentity: "sess-worker-b",
+  });
+  const controller = new AbortController();
+  let notifyConsumeCommitted;
+  const consumeCommitted = new Promise((resolve) => {
+    notifyConsumeCommitted = resolve;
+  });
+  let releaseConsumeResult;
+  const consumeResultGate = new Promise((resolve) => {
+    releaseConsumeResult = resolve;
+  });
+  const gatingRunner = async (options) => {
+    const result = await runMailbox(options);
+    if (options.args[0] === "consume") {
+      notifyConsumeCommitted();
+      await consumeResultGate;
+    }
+    return result;
+  };
+  const waitPromise = waitForOutcome({
+    mailboxDir,
+    requestId,
+    requesterIdentity: "sess-requester-a",
+    timeoutMs: 5_000,
+    signal: controller.signal,
+    runMailbox: gatingRunner,
+  });
+  waitPromise.catch(() => {});
+  try {
+    await consumeCommitted;
+    const committedRecord = JSON.parse(
+      (await runMailbox({ mailboxDir, args: ["show", "--id", requestId] })).stdout,
+    );
+    assert.equal(committedRecord.delivered, true);
+    controller.abort();
+  } finally {
+    releaseConsumeResult();
+  }
+
+  const result = await waitPromise;
+  assert.equal(result.status, "cancelled");
+  assert.equal(result.reply, undefined);
+  const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
+  const record = JSON.parse(shown.stdout);
+  assert.equal(record.delivered, true);
+  assert.equal(record.deliveryAttempts.filter((attempt) => attempt.result === "delivered").length, 1);
+
+  const later = await waitForOutcome({
+    mailboxDir,
+    requestId,
+    requesterIdentity: "sess-requester-a",
+    timeoutMs: 5_000,
+  });
+  assert.equal(later.status, "outcome");
+  assert.equal(later.reply.status, "DONE");
+  const afterLater = JSON.parse(
+    (await runMailbox({ mailboxDir, args: ["show", "--id", requestId] })).stdout,
+  );
+  assert.equal(afterLater.deliveryAttempts.filter((attempt) => attempt.result === "delivered").length, 1);
 });
