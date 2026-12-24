@@ -805,20 +805,19 @@ test("issue-144 watch deadline returns exit 5 without consume", () => {
 /**
  * claim: issue-144-SC-3/3/test_issue_144_watch_returns_a_reply_persisted_during_blocking
  * claim text: blocks until the reply is persisted, at approximately zero recurring CPU cost
- * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ * scenario: Scenario: Reply during a blocked wait is returned
  *   Given a dispatched request with no outcome persisted
  *   When the wait is blocked and a reply persists before the deadline
  *   Then the wait returns that outcome
- *   And the outcome is consumed exactly once
  */
 /**
  * claim: issue-144-SC-4/4/test_issue_144_watch_returns_a_reply_persisted_during_blocking
  * claim text: reply persists; system consumes it and returns the outcome
- * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ * scenario: Scenario: Reply during a blocked wait is consumed exactly once
  *   Given a dispatched request with no outcome persisted
- *   When the wait is blocked and a reply persists before the deadline
- *   Then the wait returns that outcome
- *   And the outcome is consumed exactly once
+ *   When a reply persists during the blocked wait and the wait consumes it
+ *   Then exactly one delivered attempt is recorded for that blocked-wait path
+ *   And repeated consumption does not create another delivered attempt
  */
 test("issue-144 watch returns a reply persisted during blocking", async () => {
   const dir = makeDir();
@@ -886,10 +885,10 @@ test("issue-144 watch empty fallback and unrelated files stay blocked until repl
 /**
  * claim: issue-144-SC-3/3/test_issue_144_watch_recovers_a_missed_filesystem_event_through_reload
  * claim text: a missed filesystem event is recovered by the reload fallback
- * scenario: Scenario: Missed filesystem event is recovered within 2 seconds
+ * scenario: Scenario: Missed filesystem event is recovered in under 3000 ms
  *   Given a wait is blocked and the reply's filesystem event is not delivered
  *   When the reply persists
- *   Then the outcome is returned within 2 seconds without another filesystem event
+ *   Then the outcome is returned in under 3000 ms without another filesystem event
  */
 test("issue-144 watch recovers a missed filesystem event through reload", async () => {
   const dir = makeDir();

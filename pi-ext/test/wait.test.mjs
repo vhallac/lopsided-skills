@@ -49,20 +49,19 @@ async function setup() {
 /**
  * claim: issue-144-SC-3/3/reply-during-blocked-wait
  * claim text: a pending wait remains blocked until a reply or deadline
- * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ * scenario: Scenario: Reply during a blocked wait is returned
  *   Given a dispatched request with no outcome persisted
  *   When the wait is blocked and a reply persists before the deadline
  *   Then the wait returns that outcome
- *   And the outcome is consumed exactly once
  */
 /**
  * claim: issue-144-SC-4/4/reply-during-blocked-wait
  * claim text: the persisted reply is consumed and returned through agent_wait
- * scenario: Scenario: Reply during a blocked wait is consumed and returned
+ * scenario: Scenario: Reply during a blocked wait is consumed exactly once
  *   Given a dispatched request with no outcome persisted
- *   When the wait is blocked and a reply persists before the deadline
- *   Then the wait returns that outcome
- *   And the outcome is consumed exactly once
+ *   When a reply persists during the blocked wait and the wait consumes it
+ *   Then exactly one delivered attempt is recorded for that blocked-wait path
+ *   And repeated consumption does not create another delivered attempt
  */
 test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", async () => {
   const { mailboxDir, requestId } = await setup();
@@ -116,11 +115,21 @@ test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", 
   assert.equal(result.reply.status, "DONE");
   assert.equal(result.reply.report, "checks pass, 17/17");
 
-  // Exactly-once delivery via consume: the record is marked delivered.
+  // Repeated consumption on the blocked-wait path remains exactly once.
+  const repeated = await waitForOutcome({
+    mailboxDir,
+    requestId,
+    requesterIdentity: "sess-requester-a",
+    timeoutMs: 5_000,
+  });
+  assert.equal(repeated.status, "outcome");
+  assert.equal(repeated.reply.status, "DONE");
+
   const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
   const record = JSON.parse(show.stdout);
   assert.equal(record.delivered, true);
   assert.equal(record.deliveryAttempts.at(-1).requester, "sess-requester-a");
+  assert.equal(record.deliveryAttempts.filter((attempt) => attempt.result === "delivered").length, 1);
 });
 
 /**
