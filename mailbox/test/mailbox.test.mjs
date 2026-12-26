@@ -1020,15 +1020,6 @@ test("issue-144 watch translates watcher creation failure to rejected-class exit
   }
 });
 
-/**
- * claim: pr-145-review-r1-SC-2/PR145:R1.F5/test_issue_144_watch_translates_post_startup_watcher_error_event_to_rejected_class_exit_3
- * claim text: a post-startup watcher error event is rejected-class exit 3 with clean stderr and no raw stack trace
- * scenario: Scenario: Watcher failure uses the documented rejected-class vocabulary
- *   Given a pending watch whose filesystem watcher fails after startup
- *   When watcher creation or its error event reports the failure
- *   Then the CLI exits 3 with clean stderr and no raw stack trace
- *   And existing timeout, not-found, and consume behavior is unchanged
- */
 function guarSystemctl(...args) {
   return execFileSync("systemctl", ["--user", ...args], {
     encoding: "utf8",
@@ -1225,6 +1216,15 @@ test("issue-144 GUAR idle watch CPU stays within the approved repeated absolute 
   }
 });
 
+/**
+ * claim: pr-145-review-r1-SC-2/PR145:R1.F5/test_issue_144_watch_translates_post_startup_watcher_error_event_to_rejected_class_exit_3
+ * claim text: a post-startup watcher error event is rejected-class exit 3 with clean stderr and no raw stack trace
+ * scenario: Scenario: Watcher failure uses the documented rejected-class vocabulary
+ *   Given a pending watch whose filesystem watcher fails after startup
+ *   When watcher creation or its error event reports the failure
+ *   Then the CLI exits 3 with clean stderr and no raw stack trace
+ *   And existing timeout, not-found, and consume behavior is unchanged
+ */
 test("issue-144 watch translates post-startup watcher error event to rejected-class exit 3", async () => {
   const dir = makeDir();
   setupWatch(dir);
