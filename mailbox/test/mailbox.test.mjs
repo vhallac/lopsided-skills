@@ -181,8 +181,10 @@ function sleep(ms) {
 // --- R2.F1: concurrency (real concurrent processes) ---
 // Standing coverage requirement (issue #50, decision 013): any future
 // store-level or locking change extends this real-concurrent-process
-// section (lock wait-timeout / stale-steal paths included) instead of
-// regressing to sequential-only tests.
+// section instead of regressing to sequential-only tests. The lock
+// wait-timeout (busy) and stale-steal paths are covered by the R3.F2
+// tests at the end of this section (added after the round-3 review
+// found the earlier "included" wording outran the actual suite).
 
 async function concurrencyProbes(dir) {
   const results = {};
@@ -279,6 +281,79 @@ test("R2.F1 regression: concurrent reply and cancel — no acknowledged effect l
   if (outcomes.some((o) => /cancelled r1/.test(o.stdout))) {
     assert.equal(record.state, "cancelled");
   }
+});
+
+/**
+ * claim: pr-145-review-r3-SC-1/PR145:R3.F2/test_r3_f2_busy_lock_wait_timeout_rejects_a_concurrent_contender_with_exit_3
+ * claim text: a contender whose lock wait exceeds the five-second deadline is rejected with a clean busy exit 3 and the record is unchanged
+ * scenario: Scenario: Lock wait timeout rejects a concurrent contender
+ *   Given a dispatched request with a persisted reply
+ *   And one real process holds the request's per-request lock
+ *   When another real mailbox process attempts to consume before the lock is released
+ *   And the lock wait exceeds five seconds
+ *   Then the contender exits 3 with a clean busy rejection and no stack trace
+ *   And the record remains undelivered and unchanged
+ */
+test("R3.F2 busy: lock wait timeout rejects a concurrent contender with exit 3", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "x");
+  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+  // a real process holds the per-request lock past the contender's deadline
+  const storeUrl = new URL("../lib/store.mjs", import.meta.url).pathname;
+  const holder = spawn(process.execPath, [
+    "-e",
+    `import(${JSON.stringify(storeUrl)}).then(m => m.withLock(${JSON.stringify(dir)}, "r1", () => new Promise(r => setTimeout(r, 9000))))`,
+  ], { stdio: "ignore" });
+  try {
+    const lockPath = path.join(dir, "r1.json.lock");
+    for (let i = 0; i < 100 && !fs.existsSync(lockPath); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(fs.existsSync(lockPath), "holder never acquired the lock");
+    const [contender] = await runConcurrent(dir, ["consume", "--id", "r1", "--requester", "q1"]);
+    assert.equal(contender.code, 3, contender.stderr);
+    assert.match(contender.stderr, /is busy \(lock held\); retry later/);
+    assert.doesNotMatch(contender.stderr, /\n\s+at /, "raw stack trace leaked");
+    // the record remains undelivered and unchanged
+    assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
+  } finally {
+    holder.kill("SIGKILL");
+  }
+});
+
+/**
+ * claim: pr-145-review-r3-SC-2/PR145:R3.F2/test_r3_f2_stale_concurrent_contenders_steal_a_stale_lock_and_deliver_exactly_once
+ * claim text: two real contenders race for a lock left stale by a crashed holder; both finish inside the exit vocabulary, delivery is exactly once, and no lock file remains
+ * scenario: Scenario: Concurrent contenders steal a stale lock
+ *   Given a dispatched request with a persisted reply
+ *   And a crashed holder left a lock older than ten seconds
+ *   When two real mailbox consume processes contend for the request
+ *   Then both contenders complete within the documented exit vocabulary
+ *   And the reply is delivered exactly once
+ *   And no lock file remains
+ */
+test("R3.F2 stale: concurrent contenders steal a stale lock and deliver exactly once", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "x");
+  // a crashed holder left a lock older than the staleness bound
+  const lockPath = path.join(dir, "r1.json.lock");
+  fs.writeFileSync(lockPath, "");
+  const stale = new Date(Date.now() - 11000);
+  fs.utimesSync(lockPath, stale, stale);
+  const outcomes = await runConcurrent(
+    dir,
+    ["consume", "--id", "r1", "--requester", "q1"],
+    ["consume", "--id", "r1", "--requester", "q1"],
+  );
+  for (const o of outcomes) assertWithinVocabulary(o.code, "r3f2-stale");
+  const delivered = outcomes.filter((o) => /delivered reply for r1/.test(o.stdout)).length;
+  assert.equal(delivered, 1, `expected exactly one delivery, got ${delivered}`);
+  const record = JSON.parse(run(dir, "show", "--id", "r1"));
+  assert.equal(record.delivered, true);
+  assert.equal(record.deliveryAttempts.filter((a) => a.result === "delivered").length, 1);
+  assert.ok(!fs.existsSync(lockPath), "stale lock file was not cleaned up");
 });
 
 test("register creates a reply expectation before exposure", () => {
