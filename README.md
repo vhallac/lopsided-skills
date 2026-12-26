@@ -108,26 +108,20 @@ cgroup v2 `cpu.stat` measurements. Small linear scaling with blocked panes is
 accepted only within the approved absolute bound, not as an unbounded scaling
 guarantee.
 
-For each N=1 and N=4, run three repetitions of this paired manual procedure:
+Run the committed targeted test:
 
-1. Pre-register N pending requests in a temporary store. Start two otherwise
-   identical dedicated `systemd --user` scopes with the same unit properties
-   and lifetime. Watcher-disabled runs N idle `sleep` children; watcher-enabled
-   runs N `mailbox watch --id <id> --timeout 90000` children against the same
-   pending records.
-2. Discard the first 10-second window after both scopes start. At the start and
-   end of the second, settled 10-second window, resolve each scope with
-   `systemctl --user show <scope> -p ControlGroup --value` and read
-   `/sys/fs/cgroup/<control-group>/cpu.stat` (`user_usec`, `system_usec`, and
-   `usage_usec`). Divide each counter difference by 1,000,000 to obtain CPU
-   seconds.
-3. Compute enabled-minus-disabled user, system, and total deltas for every
-   pair. Every repetition passes only when total delta is <=0.500 CPU-s (5% of
-   one logical CPU for 10 seconds). Report user, system, and total separately
-   for every repetition and retain the raw counter evidence.
-4. Stop and classify any failure; do not cherry-pick or repeat a failed
-   measurement to obtain a passing result. The committed targeted test is the
-   CPU driver and covers the repeated N=1/N=4 protocol.
+```sh
+node --test --test-name-pattern='issue-144 GUAR idle watch CPU' \
+  mailbox/test/mailbox.test.mjs
+```
+
+The test is the CPU driver for the repeated N=1/N=4 protocol: for each N it
+runs three repetitions of the paired `systemd --user` scope procedure described
+in [decision 020](design/decisions/020-blocking-mailbox-watch.md), emits raw
+repetition diagnostics (user, system, and total CPU deltas), and fails unless
+every repetition stays within the <=0.500 CPU-s absolute bound. Stop and
+classify any failure; do not cherry-pick or repeat a failed measurement to
+obtain a passing result.
 
 pi extension integration (the mailbox as a pi extension tool) is issue #42 and
 intentionally out of scope here.

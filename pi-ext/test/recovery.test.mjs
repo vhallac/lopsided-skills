@@ -159,7 +159,7 @@ test("RC-3/3: cancel aborts the blocked wait; the request stays pending", async 
   const { mailboxDir, requestId } = await setup();
 
   // Cancel a registered active wait (as agent_cancel does against the
-  // in-process registry): the poll loop observes the abort and returns
+  // in-process registry): the active watcher observes the abort and returns
   // without a result.
   const controller = new AbortController();
   registerActiveWait(requestId, controller);
@@ -283,8 +283,8 @@ test("agent_cancel tool aborts a blocked agent_wait; the request survives (RC-3)
   const cancel = toolByName(pi.registered, "agent_cancel");
 
   const waitPromise = wait.execute("call-1", { requestId, timeoutMs: 10_000 });
-  // The wait registers its AbortController synchronously before its first
-  // poll; give the event loop a tick, then cancel.
+  // The wait registers its AbortController synchronously before its watcher
+  // starts; give the event loop a tick, then cancel.
   await new Promise((resolve) => setImmediate(resolve));
   const cancelResult = await cancel.execute("call-2", { requestId });
   assert.match(cancelResult.content[0].text, /consumption may already have committed/);
