@@ -4,15 +4,15 @@
 // watcher without LLM rounds (MS-2), immediate return on an already-persisted
 // outcome (EXT-2a), and timeout without consuming (EXT-4c).
 
-import { spawn } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bindPane } from "../agent-mailbox/identity.mjs";
-import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
+import { dispatchRequest, MAILBOX_CLI, runMailbox } from "../agent-mailbox/request.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { waitForOutcome, WaitError, resolveRequesterIdentity } from "../agent-mailbox/wait.mjs";
 
@@ -65,20 +65,80 @@ async function startLockHolder(mailboxDir, requestId) {
   };
 }
 
-async function waitForNotification(filePath, timeoutMs = 2_000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      await access(filePath);
-      return;
-    } catch (err) {
-      if (err.code !== "ENOENT") throw err;
+// Test-owned fork wrapper (PR145 R3.F3): the child patches fs.promises.open
+// to observe the request-lock EEXIST and report it over IPC, then hands
+// control to the real mailbox CLI by pointing process.argv[1] at it and
+// dynamically importing it so the CLI's main guard runs. Production keeps no
+// notification sink.
+const WRAPPER_SOURCE = `\
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const cliPath = process.env.MAILBOX_WRAPPER_CLI;
+const originalOpen = fs.promises.open;
+let notified = false;
+fs.promises.open = async function patchedOpen(path, options, ...rest) {
+  try {
+    return await originalOpen.call(fs.promises, path, options, ...rest);
+  } catch (err) {
+    if (options === "wx" && err?.code === "EEXIST" && !notified) {
+      notified = true;
+      process.send({ type: "lock-wait" });
     }
-    if (Date.now() >= deadline) {
-      throw new Error(`SC-1: consume child did not confirm lock wait within ${timeoutMs}ms`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    throw err;
   }
+};
+
+process.argv[1] = cliPath;
+await import(pathToFileURL(cliPath).href);
+`;
+
+async function writeWrapper(mailboxDir) {
+  const wrapperPath = join(mailboxDir, "consume-wrapper.mjs");
+  await writeFile(wrapperPath, WRAPPER_SOURCE, "utf8");
+  return wrapperPath;
+}
+
+/** Spawn the CLI through the wrapper fork; resolves { code, stdout, stderr }
+ * like runMailbox, and exposes lockWait — settled on the child's first
+ * request-lock EEXIST over IPC (the SC-1/SC-3 handshake). */
+function spawnConsumeViaWrapper({ mailboxDir, args, wrapperPath, extraEnv = {}, signal }) {
+  let notifyLockWait;
+  const lockWait = new Promise((resolve) => {
+    notifyLockWait = resolve;
+  });
+  const done = new Promise((resolve, reject) => {
+    const child = fork(wrapperPath, args, {
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      env: {
+        ...process.env,
+        MAILBOX_DIR: mailboxDir,
+        MAILBOX_WRAPPER_CLI: MAILBOX_CLI,
+        ...extraEnv,
+      },
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let onAbort;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      fn(value);
+    };
+    onAbort = () => child.kill("SIGKILL");
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("message", (msg) => {
+      if (msg?.type === "lock-wait") notifyLockWait();
+    });
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", (err) => finish(reject, err));
+    child.on("close", (code) => finish(resolve, { code, stdout, stderr }));
+  });
+  return { done, lockWait };
 }
 
 /**
@@ -546,9 +606,29 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
   });
   const holder = await startLockHolder(mailboxDir, requestId);
   const controller = new AbortController();
-  const notifyPath = join(mailboxDir, `consume-lock-wait-${requestId}.notify`);
-  const previousNotifyPath = process.env.MAILBOX_LOCK_WAIT_NOTIFY;
-  process.env.MAILBOX_LOCK_WAIT_NOTIFY = notifyPath;
+  const wrapperPath = await writeWrapper(mailboxDir);
+  let notifyConsume;
+  let rejectConsume;
+  const consumeSpawned = new Promise((resolve, reject) => {
+    notifyConsume = resolve;
+    rejectConsume = reject;
+  });
+  const runWithWrapper = async (options) => {
+    if (options.args[0] !== "consume") return runMailbox(options);
+    try {
+      const spawned = spawnConsumeViaWrapper({
+        mailboxDir,
+        args: options.args,
+        wrapperPath,
+        signal: options.signal,
+      });
+      notifyConsume(spawned);
+      return spawned.done;
+    } catch (err) {
+      rejectConsume(err);
+      throw err;
+    }
+  };
   let waitPromise;
   try {
     waitPromise = waitForOutcome({
@@ -557,9 +637,16 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
       requesterIdentity: "sess-requester-a",
       timeoutMs: 5_000,
       signal: controller.signal,
+      runMailbox: runWithWrapper,
     });
     waitPromise.catch(() => {});
-    await waitForNotification(notifyPath);
+    const consumeRun = await consumeSpawned;
+    await Promise.race([
+      consumeRun.lockWait,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("SC-1: consume child never confirmed lock wait")), 2_000),
+      ),
+    ]);
     controller.abort();
     let timer;
     const earlyResult = await Promise.race([
@@ -573,17 +660,73 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
     assert.equal(earlyResult.status, "cancelled");
     assert.equal(earlyResult.reply, undefined);
   } finally {
-    if (previousNotifyPath === undefined) delete process.env.MAILBOX_LOCK_WAIT_NOTIFY;
-    else process.env.MAILBOX_LOCK_WAIT_NOTIFY = previousNotifyPath;
     await holder.release();
     if (waitPromise) await waitPromise.catch(() => {});
-    await rm(notifyPath, { force: true });
   }
 
   const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
   const record = JSON.parse(shown.stdout);
   assert.equal(record.delivered, false);
   assert.deepEqual(record.deliveryAttempts, []);
+});
+
+/**
+ * claim: pr-145-review-r3-SC-3/PR145:R3.F3/legacy-notify-inert
+ * claim text: the legacy MAILBOX_LOCK_WAIT_NOTIFY setting has no production side effect
+ * scenario: Scenario: Legacy lock notification setting has no production side effect
+ *   Given a real consume child confirms that it is waiting on a held request lock
+ *   And the legacy MAILBOX_LOCK_WAIT_NOTIFY setting names an existing victim file or a missing parent
+ *   When the external lock holder releases the lock
+ *   Then the victim file is unchanged and no notification file is created
+ *   And consume completes within the documented exit vocabulary without a raw stack trace
+ */
+test("R3.F3: legacy MAILBOX_LOCK_WAIT_NOTIFY setting has no production side effect", async () => {
+  for (const variant of ["victim-file", "missing-parent"]) {
+    const { mailboxDir, requestId } = await setup();
+    await replyOutcome({
+      mailboxDir,
+      requestId,
+      status: "DONE",
+      report: "legacy notify",
+      workerIdentity: "sess-worker-b",
+    });
+    const victimPath =
+      variant === "victim-file"
+        ? join(mailboxDir, "victim.txt")
+        : join(mailboxDir, "missing-dir", "notify.txt");
+    const victimContent = "do-not-clobber\n";
+    if (variant === "victim-file") await writeFile(victimPath, victimContent);
+    const holder = await startLockHolder(mailboxDir, requestId);
+    const wrapperPath = await writeWrapper(mailboxDir);
+    const consumed = spawnConsumeViaWrapper({
+      mailboxDir,
+      args: ["consume", "--id", requestId, "--requester", "sess-requester-a"],
+      wrapperPath,
+      extraEnv: { MAILBOX_LOCK_WAIT_NOTIFY: victimPath },
+    });
+    try {
+      await Promise.race([
+        consumed.lockWait,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("SC-3: consume child never confirmed lock wait")), 2_000),
+        ),
+      ]);
+      await holder.release();
+      const result = await consumed.done;
+      assert.equal(result.code, 0, `SC-3 ${variant}: consume exit ${result.code}: ${result.stderr}`);
+      assert.equal(result.stderr.trim(), "", `SC-3 ${variant}: unexpected stderr`);
+      if (variant === "victim-file") {
+        assert.equal(await readFile(victimPath, "utf8"), victimContent);
+      } else {
+        await assert.rejects(access(join(mailboxDir, "missing-dir")), (err) => err.code === "ENOENT");
+      }
+      const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
+      assert.equal(JSON.parse(shown.stdout).delivered, true);
+    } finally {
+      await holder.release();
+      await consumed.done.catch(() => {});
+    }
+  }
 });
 
 /**
