@@ -65,28 +65,30 @@ async function startLockHolder(mailboxDir, requestId) {
   };
 }
 
-// Test-owned fork wrapper (PR145 R3.F3): the child patches fs.promises.open
-// to observe the request-lock EEXIST and report it over IPC, then hands
-// control to the real mailbox CLI by pointing process.argv[1] at it and
-// dynamically importing it so the CLI's main guard runs. Production keeps no
-// notification sink.
+// Test-owned fork wrapper (PR145 R3.F3; handshake updated for the flock
+// lock by R4.F1): the child patches childProcess.spawn to observe the
+// spawn of the contender's `flock -x` child and report it over IPC, then
+// hands control to the real mailbox CLI by pointing process.argv[1] at it
+// and dynamically importing it so the CLI's main guard runs. Production
+// keeps no notification sink.
 const WRAPPER_SOURCE = `\
-import fs from "node:fs";
+import childProcess from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const cliPath = process.env.MAILBOX_WRAPPER_CLI;
-const originalOpen = fs.promises.open;
 let notified = false;
-fs.promises.open = async function patchedOpen(path, options, ...rest) {
-  try {
-    return await originalOpen.call(fs.promises, path, options, ...rest);
-  } catch (err) {
-    if (options === "wx" && err?.code === "EEXIST" && !notified) {
-      notified = true;
-      process.send({ type: "lock-wait" });
-    }
-    throw err;
+// Under the flock lock (decision 013 as amended by R4.F1) a contender
+// waits inside the short-lived flock -x child that withLock spawns, so
+// the attempt to spawn it is the moment the child begins waiting on the
+// held lock (previously observed as the request-lock EEXIST on open "wx").
+const originalSpawn = childProcess.spawn;
+childProcess.spawn = function patchedSpawn(command, args, ...rest) {
+  const child = originalSpawn.call(childProcess, command, args, ...rest);
+  if (command === "flock" && !notified) {
+    notified = true;
+    process.send({ type: "lock-wait" });
   }
+  return child;
 };
 
 process.argv[1] = cliPath;
@@ -101,7 +103,7 @@ async function writeWrapper(mailboxDir) {
 
 /** Spawn the CLI through the wrapper fork; resolves { code, stdout, stderr }
  * like runMailbox, and exposes lockWait — settled on the child's first
- * request-lock EEXIST over IPC (the SC-1/SC-3 handshake). */
+ * request-lock flock attempt over IPC (the SC-1/SC-3 handshake). */
 function spawnConsumeViaWrapper({ mailboxDir, args, wrapperPath, extraEnv = {}, signal }) {
   let notifyLockWait;
   const lockWait = new Promise((resolve) => {

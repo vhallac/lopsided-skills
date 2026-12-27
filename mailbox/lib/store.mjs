@@ -4,6 +4,7 @@
 // user: the default location is $MAILBOX_DIR or ~/.local/share/mailbox.
 // Writes are atomic (tmp file + rename) so a crash never leaves a torn file.
 
+import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,45 +29,47 @@ function recordPath(dir, requestId) {
 
 export { recordPath };
 
-const LOCK_POLL_MS = 25;
 const LOCK_WAIT_MS = 5000;
-const LOCK_STALE_MS = 10000; // operations are ms-scale; a holder that lives
-// longer than this (crash) lets the next contender steal the lock.
 
-// Serialize a per-request read-modify-write (R2.F1): the lock file is created
-// exclusively (open wx), retried with backoff, stolen when stale, and always
-// released in finally — including when the body exits via a thrown error.
+// Serialize a per-request read-modify-write (R2.F1; redesigned per R4.F1):
+// an OS advisory exclusive lock (flock(2)) held on an open fd. A lock held
+// this way is released by the kernel when the process dies, so a crashed
+// holder can never leave a lock behind that a contender could steal while
+// the real owner is still contending — the pathname-based stale-steal
+// mechanism that permitted exactly that race is gone. Zero npm dependencies:
+// the lock-file fd is passed through to a short-lived util-linux
+// `flock -x -w <secs>` child; because the fd is inherited, parent and child
+// share the same open-file-description, so the lock stays held while our fd
+// is open and is released by `close` (or by process death) in all cases.
+// A hung (alive) holder surfaces as a busy rejection after the wait timeout.
+// The lock file itself remains on disk after release — unlinking it would
+// reintroduce the pathname races the flock design exists to eliminate.
 export async function withLock(dir, requestId, body) {
   const lockPath = `${recordPath(dir, requestId)}.lock`;
   await fs.promises.mkdir(dir, { recursive: true });
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    let handle;
-    try {
-      handle = await fs.promises.open(lockPath, "wx");
-    } catch (err) {
-      if (err.code !== "EEXIST") {
-        throw new StoreError(`cannot lock request "${requestId}": ${err.message}`, { exit: 3 });
-      }
-      try {
-        const st = await fs.promises.stat(lockPath);
-        if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-          await fs.promises.rm(lockPath).catch(() => {});
-          continue;
-        }
-      } catch { /* lock vanished between EEXIST and stat — retry */ }
-      if (Date.now() > deadline) {
-        throw new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 });
-      }
-      await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
-      continue;
+  let handle;
+  try {
+    handle = await fs.promises.open(lockPath, "a");
+  } catch (err) {
+    throw new StoreError(`cannot lock request "${requestId}": ${err.message}`, { exit: 3 });
+  }
+  try {
+    // fd passthrough: entry index 3 of stdio reaches the child as fd 3.
+    const acquired = await new Promise((resolve, reject) => {
+      const child = childProcess.spawn("flock", ["-x", "-w", String(Math.ceil(LOCK_WAIT_MS / 1000)), "3"], {
+        stdio: ["ignore", "ignore", "ignore", handle.fd],
+      });
+      child.on("error", reject);
+      child.on("close", (code) => resolve(code === 0));
+    }).catch((err) => {
+      throw new StoreError(`cannot lock request "${requestId}": ${err.message}`, { exit: 3 });
+    });
+    if (!acquired) {
+      throw new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 });
     }
-    try {
-      return await body();
-    } finally {
-      await handle.close().catch(() => {});
-      await fs.promises.rm(lockPath).catch(() => {});
-    }
+    return await body();
+  } finally {
+    await handle.close().catch(() => {});
   }
 }
 

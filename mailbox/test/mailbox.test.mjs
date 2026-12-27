@@ -182,9 +182,11 @@ function sleep(ms) {
 // Standing coverage requirement (issue #50, decision 013): any future
 // store-level or locking change extends this real-concurrent-process
 // section instead of regressing to sequential-only tests. The lock
-// wait-timeout (busy) and stale-steal paths are covered by the R3.F2
-// tests at the end of this section (added after the round-3 review
-// found the earlier "included" wording outran the actual suite).
+// wait-timeout (busy) path is covered by the R3.F2 test at the end of
+// this section; the crashed-holder path is covered by the R4.F1 tests
+// (the flock redesign removed the stale-steal mechanism the original
+// R3.F2 stale test exercised, added after the round-3 review found the
+// earlier "included" wording outran the actual suite).
 
 async function concurrencyProbes(dir) {
   const results = {};
@@ -299,18 +301,22 @@ test("R3.F2 busy: lock wait timeout rejects a concurrent contender with exit 3",
   setupWatch(dir);
   run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "x");
   const before = JSON.parse(run(dir, "show", "--id", "r1"));
-  // a real process holds the per-request lock past the contender's deadline
+  // a real process holds the per-request lock past the contender's deadline;
+  // the "LOCKED" line printed from inside the lock body is the held-the-lock
+  // handshake — polling for the lock file's existence is not enough under
+  // flock, where the file is created at open, before the lock is acquired
   const storeUrl = new URL("../lib/store.mjs", import.meta.url).pathname;
   const holder = spawn(process.execPath, [
     "-e",
-    `import(${JSON.stringify(storeUrl)}).then(m => m.withLock(${JSON.stringify(dir)}, "r1", () => new Promise(r => setTimeout(r, 9000))))`,
-  ], { stdio: "ignore" });
+    `import(${JSON.stringify(storeUrl)}).then(m => m.withLock(${JSON.stringify(dir)}, "r1", () => { console.log("LOCKED"); return new Promise((r) => setTimeout(r, 9000)); }))`,
+  ], { stdio: ["ignore", "pipe", "ignore"] });
   try {
-    const lockPath = path.join(dir, "r1.json.lock");
-    for (let i = 0; i < 100 && !fs.existsSync(lockPath); i++) {
+    let locked = "";
+    holder.stdout.on("data", (d) => { locked += d; });
+    for (let i = 0; i < 100 && !locked.includes("LOCKED"); i++) {
       await new Promise((r) => setTimeout(r, 25));
     }
-    assert.ok(fs.existsSync(lockPath), "holder never acquired the lock");
+    assert.ok(locked.includes("LOCKED"), "holder never acquired the lock");
     const [contender] = await runConcurrent(dir, ["consume", "--id", "r1", "--requester", "q1"]);
     assert.equal(contender.code, 3, contender.stderr);
     assert.match(contender.stderr, /is busy \(lock held\); retry later/);
@@ -323,37 +329,96 @@ test("R3.F2 busy: lock wait timeout rejects a concurrent contender with exit 3",
 });
 
 /**
- * claim: pr-145-review-r3-SC-2/PR145:R3.F2/test_r3_f2_stale_concurrent_contenders_steal_a_stale_lock_and_deliver_exactly_once
- * claim text: two real contenders race for a lock left stale by a crashed holder; both finish inside the exit vocabulary, delivery is exactly once, and no lock file remains
- * scenario: Scenario: Concurrent contenders steal a stale lock
+ * claim: pr-145-review-r4-SC-1/PR145:R4.F1/test_r4_f1_a_crashed_holders_leftover_lock_file_blocks_nothing_and_contenders_deliver_exactly_once
+ * claim text: after a crashed holder leaves its lock file behind (the flock is kernel-released on process death, the file stays), two real contenders race; both finish inside the exit vocabulary, delivery is exactly once, and a fresh contender acquires the lock immediately (no staleness wait)
+ * scenario: Scenario: Contenders proceed past a crashed holder's leftover lock
  *   Given a dispatched request with a persisted reply
- *   And a crashed holder left a lock older than ten seconds
+ *   And a crashed holder left its lock file behind, unlocked by the kernel
  *   When two real mailbox consume processes contend for the request
  *   Then both contenders complete within the documented exit vocabulary
  *   And the reply is delivered exactly once
- *   And no lock file remains
+ *   And the lock is released (a fresh contender acquires immediately)
  */
-test("R3.F2 stale: concurrent contenders steal a stale lock and deliver exactly once", async () => {
+test("R4.F1: a crashed holder's leftover lock file blocks nothing; contenders deliver exactly once", async () => {
   const dir = makeDir();
   setupWatch(dir);
   run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "x");
-  // a crashed holder left a lock older than the staleness bound
-  const lockPath = path.join(dir, "r1.json.lock");
-  fs.writeFileSync(lockPath, "");
-  const stale = new Date(Date.now() - 11000);
-  fs.utimesSync(lockPath, stale, stale);
+  // a crashed holder leaves its lock file behind — the flock is released by
+  // the kernel on process death, so the leftover file is simply unlocked
+  // (the flock design has no file-age notion; backdating is meaningless)
+  fs.writeFileSync(path.join(dir, "r1.json.lock"), "");
   const outcomes = await runConcurrent(
     dir,
     ["consume", "--id", "r1", "--requester", "q1"],
     ["consume", "--id", "r1", "--requester", "q1"],
   );
-  for (const o of outcomes) assertWithinVocabulary(o.code, "r3f2-stale");
+  for (const o of outcomes) assertWithinVocabulary(o.code, "r4f1-leftover");
   const delivered = outcomes.filter((o) => /delivered reply for r1/.test(o.stdout)).length;
   assert.equal(delivered, 1, `expected exactly one delivery, got ${delivered}`);
   const record = JSON.parse(run(dir, "show", "--id", "r1"));
   assert.equal(record.delivered, true);
   assert.equal(record.deliveryAttempts.filter((a) => a.result === "delivered").length, 1);
-  assert.ok(!fs.existsSync(lockPath), "stale lock file was not cleaned up");
+  // the lock is released: a fresh contender acquires immediately — if the
+  // leftover file still held the lock this would reject with busy (exit 3)
+  // after the full wait timeout instead of returning
+  const store = await import(new URL("../lib/store.mjs", import.meta.url).pathname);
+  const t0 = Date.now();
+  await store.withLock(dir, "r1", () => {});
+  assert.ok(Date.now() - t0 < 2000, "leftover lock file still held the lock");
+});
+
+/**
+ * claim: pr-145-review-r4-SC-2/PR145:R4.F1/test_r4_f1_a_sigkilled_holder_releases_the_lock_and_concurrent_contenders_deliver_exactly_once_on_every_repetition
+ * claim text: repeated real regression — a holder SIGKILLed while holding the per-request lock loses it by process death; two real concurrent contenders then deliver exactly once, on every repetition
+ * scenario: Scenario: A SIGKILLed holder never blocks or duplicates delivery
+ *   Given a dispatched request with a persisted reply
+ *   And a real holder process holds the per-request lock
+ *   When the holder is SIGKILLed while holding the lock
+ *   And two real mailbox consume processes contend for the request
+ *   Then both contenders complete within the documented exit vocabulary
+ *   And the reply is delivered exactly once
+ *   And this holds on every repetition of the loop
+ */
+test("R4.F1 regression: a SIGKILLed holder releases the lock; concurrent contenders deliver exactly once, every rep", async () => {
+  const storeUrl = new URL("../lib/store.mjs", import.meta.url).pathname;
+  const reps = 20;
+  for (let i = 0; i < reps; i++) {
+    const id = `r${i}`;
+    const dir = makeDir();
+    // per-rep fresh request: register, dispatch, reply — each rep gets its
+    // own undelivered settled request so exactly-once is asserted every time
+    run(dir, "register", "--id", id, "--requester", "q1", "--worker", "w1", "--instruction", "i");
+    run(dir, "dispatch", "--id", id);
+    run(dir, "reply", "--id", id, "--worker", "w1", "--status", "DONE", "--report", "x");
+    // a real holder acquires the lock and parks inside the lock body; the
+    // "LOCKED" line printed from inside the body is the held-the-lock
+    // handshake (it cannot appear before the flock is actually held). The
+    // body's timer keeps the holder's event loop alive — a promise with no
+    // pending work would let the holder exit on its own before the kill
+    const holder = spawn(process.execPath, [
+      "-e",
+      `import(${JSON.stringify(storeUrl)}).then(m => m.withLock(${JSON.stringify(dir)}, ${JSON.stringify(id)}, () => { console.log("LOCKED"); return new Promise((r) => setTimeout(r, 60000)); }))`,
+    ], { stdio: ["ignore", "pipe", "ignore"] });
+    const holderExited = new Promise((r) => holder.once("exit", r));
+    let locked = "";
+    holder.stdout.on("data", (d) => { locked += d; });
+    for (let j = 0; j < 100 && !locked.includes("LOCKED"); j++) {
+      await sleep(25);
+    }
+    assert.ok(locked.includes("LOCKED"), `rep ${i}: holder never acquired the lock`);
+    holder.kill("SIGKILL");
+    // the kernel releases the flock on process death — wait out the exit so
+    // contenders never race a live holder
+    await holderExited;
+    const outcomes = await runConcurrent(
+      dir,
+      ["consume", "--id", id, "--requester", "q1"],
+      ["consume", "--id", id, "--requester", "q1"],
+    );
+    for (const o of outcomes) assertWithinVocabulary(o.code, `r4f1-rep-${i}`);
+    const delivered = outcomes.filter((o) => new RegExp(`delivered reply for ${id}`).test(o.stdout)).length;
+    assert.equal(delivered, 1, `rep ${i}: expected exactly one delivery, got ${delivered}`);
+  }
 });
 
 test("register creates a reply expectation before exposure", () => {
