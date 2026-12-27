@@ -19,6 +19,7 @@ import {
   rebindRequester,
   recordReplacement,
 } from "../agent-mailbox/rebind.mjs";
+import { LockBusyError, withStateLock } from "../agent-mailbox/extlock.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 
@@ -516,4 +517,69 @@ test("concurrent recordReplacement processes all append (no lost entry)", async 
   const froms = new Set(entries.map((e) => e.from));
   for (let i = 0; i < 20; i++) assert.ok(froms.has(`s${i}`), `replacement s${i} lost`);
   assert.equal(entries.length, 20);
+});
+
+// R4.F1 regression for the ext/ adapter (decision 013): a SIGKILLed holder
+// must never wedge contenders. First a live holder causes a busy rejection
+// with the contender body never executed; then the holder is SIGKILLed —
+// the kernel releases its flock, so two concurrent bindPane processes must
+// both succeed and neither binding may be lost. Under the previous
+// pathname-based stale-steal algorithm the killed holder's leftover lock
+// file made fresh contenders (open "wx") time out instead of acquiring.
+test("SIGKILLed ext state lock holder does not wedge concurrent bindPane processes", async () => {
+  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-killlock-"));
+  const stateFile = bindingsPath(mailboxDir);
+  const lockMod = new URL("../agent-mailbox/extlock.mjs", import.meta.url).pathname;
+  const identityMod = new URL("../agent-mailbox/identity.mjs", import.meta.url).pathname;
+  const { spawn } = await import("node:child_process");
+
+  // Live holder: acquires the lock, signals readiness, then sleeps.
+  const holder = spawn(process.execPath, ["-e", `
+    import { withStateLock } from ${JSON.stringify(lockMod)};
+    await withStateLock(${JSON.stringify(stateFile)}, async () => {
+      console.log("LOCKED");
+      await new Promise((r) => setTimeout(r, 30000));
+    });
+  `]);
+  let holderErr = "";
+  holder.stderr.on("data", (d) => (holderErr += d));
+  await new Promise((resolve, reject) => {
+    holder.stdout.on("data", function onData(chunk) {
+      if (String(chunk).includes("LOCKED")) {
+        holder.stdout.off("data", onData);
+        resolve();
+      }
+    });
+    holder.on("error", reject);
+    holder.on("exit", (c) => reject(new Error(`holder exited early (${c}): ${holderErr}`)));
+  });
+
+  // A contender under a live holder must reject busy, without running its body.
+  let bodyRan = false;
+  await assert.rejects(
+    () => withStateLock(stateFile, async () => { bodyRan = true; }),
+    LockBusyError
+  );
+  assert.equal(bodyRan, false, "contender body must not run while the lock is held");
+
+  // SIGKILL the holder: the kernel releases the lock; the leftover lock
+  // file must not stop fresh contenders (the stale-steal failure mode).
+  holder.kill("SIGKILL");
+  await new Promise((resolve) => holder.on("exit", resolve));
+
+  const run = (pane, session) => {
+    const child = spawn(process.execPath, ["-e", `
+      import { bindPane } from ${JSON.stringify(identityMod)};
+      await bindPane({ mailboxDir: ${JSON.stringify(mailboxDir)}, paneName: ${JSON.stringify(pane)}, sessionId: ${JSON.stringify(session)} });
+    `]);
+    let err = "";
+    child.stderr.on("data", (d) => (err += d));
+    return new Promise((resolve, reject) => {
+      child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`child exited ${code}: ${err}`))));
+    });
+  };
+  await Promise.all([run("kill-a", "sess-a"), run("kill-b", "sess-b")]);
+  const bindings = await loadBindings(mailboxDir);
+  assert.equal(bindings["kill-a"]?.sessionId, "sess-a", "kill-a binding lost");
+  assert.equal(bindings["kill-b"]?.sessionId, "sess-b", "kill-b binding lost");
 });
