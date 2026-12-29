@@ -29,7 +29,9 @@ a **per-request exclusive lock**:
   after release (unlinking it would reintroduce pathname races).
   Runtime requirement: util-linux `flock` (the `flock` binary) must be on
   `PATH`; acquisition shells out to it and there is deliberately no pre-flight
-  check — a missing binary fails that command's lock acquisition.
+  check — a missing binary fails that command's lock acquisition. The wait
+  budget `waitMs` is rounded up to the next whole second (`flock -w` accepts
+  whole seconds only), so a sub-second waitMs waits a full second.
 - The lock is released in `finally` — including when the body exits via a
   thrown command failure (an exit never skips release).
 - Record state is re-read **under** the lock: guards (live-expectation,

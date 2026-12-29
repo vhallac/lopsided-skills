@@ -33,7 +33,11 @@ export class LockAcquireError extends Error {
   }
 }
 
-/** Run body() while holding an exclusive lock on lockPath. */
+/** Run body() while holding an exclusive lock on lockPath.
+ *
+ * waitMs is rounded up to the next whole second (`flock -w` takes whole
+ * seconds), so the effective wait is ceil(waitMs/1000) seconds.
+ */
 export async function withFileLock(lockPath, body, { waitMs = LOCK_WAIT_MS } = {}) {
   await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
   let handle;
