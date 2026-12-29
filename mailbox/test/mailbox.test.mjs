@@ -16,6 +16,7 @@ const CLI = new URL("../mailbox.mjs", import.meta.url).pathname;
 
 import { promisify } from "node:util";
 import { watchRecord } from "../mailbox.mjs";
+import { load, save } from "../lib/store.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -1053,31 +1054,58 @@ test("issue-144 watch recovers a missed filesystem event through reload", async 
 });
 
 /**
- * claim: issue-144-EXT-5/E5/test_issue_144_watch_detects_a_normal_filesystem_event_reply_within_250_ms
- * claim text: a reply persisted during a blocked wait is detected through its normal filesystem event within 250 ms
- * scenario: Scenario: Normal filesystem-event reply detection stays within 250 ms
- *   Given a wait is blocked on a pending request
- *   When a reply persists and its normal filesystem event is delivered
- *   Then the outcome is returned within 250 ms
+ * claim: pr-145-review-r6-SC-6/PR145:R6.F2/test_issue_144_watch_detects_a_normal_filesystem_event_reply_within_250_ms
+ * claim text: a reply persisted during a blocked wait is detected through its normal filesystem event within 250 ms measured from the reply-persistence commit itself (R6.F2: the previous draft measured after the synchronous reply child had already exited, which made the bound unfalsifiable)
+ * scenario: Scenario: Normal filesystem-event reply detection stays within 250 ms of persistence (issue-144-EXT-5/E5)
+ *   Given a watch is blocked on a pending request
+ *   When a reply is committed through the real persistence seam and its normal filesystem event is delivered
+ *   Then the outcome is resolved within 250 ms of the persistence commit
+ *   And no consume has happened
  */
 test("issue-144 watch detects a normal filesystem-event reply within 250 ms", async () => {
+  // Detection-delay seam (falsifier hook): the injected watcher defers every
+  // filesystem event by this many milliseconds. 0 = truthful timing; a value
+  // just past 250 makes the bound observable (R6.F2 delayed-detection).
+  const delayMs = Number(process.env.MAILBOX_WATCH_TEST_EVENT_DELAY_MS ?? "0");
   const dir = makeDir();
   setupWatch(dir);
-  const watch = startWatch(dir, "r1", 5000);
-  try {
-    await sleep(200);
-    assertWatchRunning(watch, "normal filesystem event");
-    run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE");
-    const started = Date.now();
-    const result = await closedWithin(watch, 1000);
-    const elapsed = Date.now() - started;
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).reply.status, "DONE");
-    assert.ok(elapsed <= 250, `normal filesystem-event reply took ${elapsed}ms`);
-    assert.equal(JSON.parse(run(dir, "show", "--id", "r1")).delivered, false);
-  } finally {
-    await stopWatch(watch);
-  }
+  let watcherReady = false;
+  const settled = watchRecord(dir, "r1", 5000, {
+    watchImpl: (d, opts, onEvent) => {
+      watcherReady = true;
+      return fs.watch(d, opts, (...args) => {
+        setTimeout(() => onEvent(...args), delayMs);
+      });
+    },
+  });
+  // Established means the real watcher is registered; only then is persistence
+  // meaningful (an event before registration would be a missed-event fallback,
+  // not the normal-event path under test).
+  while (!watcherReady) await new Promise((r) => setImmediate(r));
+
+  // Persist the reply through the real persistence seam — the same save() the
+  // reply command commits through, atomic rename included. The clock is read
+  // synchronously immediately after the commit, before yielding to the event
+  // loop, so detection cannot precede the stamp.
+  const record = await load(dir, "r1");
+  record.reply = {
+    status: "DONE",
+    report: "in-time",
+    worker: "w1",
+    submittedAt: new Date().toISOString(),
+  };
+  await save(dir, record);
+  const persistedAt = Date.now();
+
+  const result = await settled;
+  const detectedAt = Date.now();
+  assert.equal(result.reply.status, "DONE");
+  assert.deepEqual(result.deliveryAttempts, []); // watch never consumes
+  assert.ok(
+    detectedAt - persistedAt <= 250,
+    `normal filesystem-event reply detected ${detectedAt - persistedAt}ms after persistence (bound 250ms)`,
+  );
+  assert.equal(JSON.parse(run(dir, "show", "--id", "r1")).delivered, false);
 });
 
 /**
