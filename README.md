@@ -176,6 +176,11 @@ Recovery controls (operator- and agent-facing):
 
 ## Installation
 
+Runtime requirement: util-linux `flock` — the mailbox CLI's record locking shells
+out to `flock -x -w`, so the `flock` binary must be on `PATH`. There is no
+pre-flight check; a missing `flock` surfaces when a mailbox command that mutates
+a record attempts to acquire its lock.
+
 ### Any Agent-Skills-compatible agent (skills.sh)
 
 ```sh

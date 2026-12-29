@@ -27,6 +27,9 @@ a **per-request exclusive lock**:
   rejected-class "busy" error (exit 3); a hung (alive) holder surfaces as
   busy, a crashed holder releases instantly. The lock file remains on disk
   after release (unlinking it would reintroduce pathname races).
+  Runtime requirement: util-linux `flock` (the `flock` binary) must be on
+  `PATH`; acquisition shells out to it and there is deliberately no pre-flight
+  check — a missing binary fails that command's lock acquisition.
 - The lock is released in `finally` — including when the body exits via a
   thrown command failure (an exit never skips release).
 - Record state is re-read **under** the lock: guards (live-expectation,
