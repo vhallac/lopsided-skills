@@ -65,7 +65,8 @@ serialization once.
 - Standing requirement (amendment from issue #50): any future store-level or
   locking change extends the real-concurrent-process coverage rather than
   regressing to sequential-only tests. Paths not yet covered under real
-  concurrency — notably the lock wait-timeout ("busy") and stale-lock steal
-  paths — must be brought under concurrent-process tests by the change that
+  concurrency — notably the lock wait-timeout ("busy") and the crash-release
+  path (a crashed holder's lock file is inert; acquiring it is immediate) —
+  must be brought under concurrent-process tests by the change that
   touches them; sequential tests never exercise the interleavings these
   guards exist for.
