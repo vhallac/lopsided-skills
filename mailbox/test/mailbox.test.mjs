@@ -1250,6 +1250,36 @@ test("R6.F3: after a returned timeout the later reply remains for a subsequent w
   assert.equal(delivered, 1);
 });
 
+// --- R6.F1: preflight access-error classification ---
+
+/**
+ * claim: pr-145-review-r6-SC-5/PR145:R6.F1/test_r6_f1_a_preflight_access_failure_is_rejected_class_exit_3_never_not_found
+ * claim text: a preflight access failure on an existing record is a rejected-class store failure (clean exit 3), never misreported as not-found exit 4; the record stays fully operable once access is restored
+ * scenario: Scenario: Inaccessible record is not not-found
+ *   Given a store directory that denies search to the caller
+ *   And a record that exists inside it
+ *   When a non-create command resolves the request
+ *   Then the command exits 3 with a clean one-line message
+ *   And the failure is never reported as "no request"
+ */
+test("R6.F1: a preflight access failure is rejected-class exit 3, never not-found", () => {
+  if (process.getuid() === 0) return; // chmod 000 cannot block root
+  const dir = makeDir();
+  run(dir, "register", "--id", "r1", "--requester", "q1", "--worker", "w1", "--instruction", "i");
+  fs.chmodSync(dir, 0o000);
+  let err;
+  try { run(dir, "dispatch", "--id", "r1"); err = null; }
+  catch (e) { err = e; }
+  fs.chmodSync(dir, 0o700);
+  assert.ok(err, "expected dispatch to fail on an unsearchable store dir");
+  assert.equal(err.status, 3);
+  assert.doesNotMatch(err.stderr, /no request "r1"/);
+  assert.match(err.stderr, /^mailbox: /);
+  assert.ok(!/\n    at /.test(err.stderr), "raw stack trace leaked");
+  // the record existed all along: access restored, everything works
+  assert.match(run(dir, "dispatch", "--id", "r1"), /dispatched r1/);
+});
+
 /**
  * claim: pr-145-review-r1-SC-2/PR145:R1.F5/test_issue_144_watch_translates_watcher_creation_failure_to_rejected_class_exit_3
  * claim text: watcher creation failure is rejected-class exit 3 with clean stderr and no raw stack trace

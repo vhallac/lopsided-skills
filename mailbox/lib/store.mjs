@@ -115,8 +115,12 @@ export async function exists(dir, requestId) {
   try {
     await fs.promises.access(recordPath(dir, requestId));
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (err.code === "ENOENT") return false;
+    // A record we cannot even probe (unsearchable store directory, ...) is a
+    // rejected-class store failure (R6.F1): it must never be reported as
+    // not-found, which would misclassify an existing request as missing.
+    throw new StoreError(`cannot access record "${requestId}": ${err.message}`, { exit: 3 });
   }
 }
 
