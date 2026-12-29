@@ -11,7 +11,7 @@ same commit as the amending change (precedent: `e65003e`).
 015 — offline-review-target — accepted
 014 — cancel-is-terminal — accepted
 013 — mailbox-record-mutation-locking — accepted (amended 2026-12-29)
-012 — mailbox-store-error-handling — accepted (amended 2026-12-23)
+012 — mailbox-store-error-handling — accepted (amended 2026-12-29)
 011 — mailbox-cli-node-package-bin — accepted (amended 2026-11-13)
 010 — claim-record-location — accepted (amended 2026-12-18)
 009 — language-extractor-dispatch — accepted
