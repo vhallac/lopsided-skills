@@ -71,9 +71,12 @@ initial-show, one-watch, final-show contract below.
 - **Recovery.** A later un-aborted wait returns the persisted outcome
   without another delivery after a committed consume. The request is not
   cancelled by wait cancellation.
-- **Lock consequences.** Existing decision 013 stale-lock consequences remain
-  unchanged. An abort-killed consume may leave lock residue until the existing
-  stale-lock recovery bound; this contract adds no new locking guarantee.
+- **Lock consequences.** Decision 013's lock semantics apply unchanged. Locks
+  are advisory `flock(2)` locks released by the kernel when the holder dies,
+  and the lock file persists on disk as an inert file after release, so an
+  abort-killed consume leaves no residue a contender must recover from: the
+  kernel releases the lock immediately and the remaining lock file does not
+  block anyone. This contract adds no new locking guarantee.
 
 ## GUAR CPU acceptance
 
