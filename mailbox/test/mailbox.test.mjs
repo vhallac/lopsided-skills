@@ -1383,3 +1383,107 @@ test("issue-144 watch translates post-startup watcher error event to rejected-cl
     await stopWatch(watch);
   }
 });
+
+/**
+ * claim: pr-145-review-r5-SC-1/PR145:R5.F3/test_r5_f3_a_command_on_a_nonexistent_id_exits_4_with_the_no_request_message_and_creates_no_lock_file
+ * claim text: every non-register command against a nonexistent id rejects with exit 4 and the existing 'no request' message, and no lock file is ever created for it (the lock is opened without creation; lazy creation only after confirming the record exists)
+ * scenario: Scenario: A command on a missing request leaves no lock orphan
+ *   Given an empty store directory
+ *   When each non-register command targets a nonexistent id
+ *   Then each rejects with exit 4 and the 'no request' message
+ *   And no lock file was created for the missing id
+ */
+test("R5.F3: a command on a nonexistent id exits 4 with 'no request' and creates no lock file", async () => {
+  const dir = makeDir();
+  const cmds = [
+    ["dispatch", "--id", "ghost"],
+    ["reply", "--id", "ghost", "--worker", "w1", "--status", "DONE"],
+    ["consume", "--id", "ghost", "--requester", "q1"],
+    ["pause", "--id", "ghost"],
+    ["resume", "--id", "ghost"],
+    ["rebind", "--id", "ghost", "--worker", "w2"],
+    ["cancel", "--id", "ghost"],
+  ];
+  for (const args of cmds) {
+    const err = runExpectFailure(dir, ...args);
+    assert.equal(err.status, 4, `${args[0]}: expected exit 4, got ${err.status}`);
+    assert.match(err.stderr, /no request "ghost"/);
+  }
+  // no lock orphans for the missing id: nothing but the record (absent) —
+  // an always-create regression would leave ghost.json.lock behind
+  assert.deepEqual(fs.readdirSync(dir), [], "lock orphan(s) left for a nonexistent id");
+});
+
+/**
+ * claim: pr-145-review-r5-SC-2/PR145:R5.F3/test_r5_f3_a_concurrent_register_and_not_found_probe_finish_in_the_exit_vocabulary_and_never_leave_a_lock_without_its_record
+ * claim text: a real-process register racing a real-process not-found probe of the same fresh id stays inside the exit vocabulary, and the store never holds a lock file whose record is absent (the probe rejects before any lock is touched)
+ * scenario: Scenario: Register races a not-found probe without lock orphans
+ *   Given an empty store directory and a fresh id
+ *   When a real register process and a real consume process for that id run concurrently
+ *   Then both processes finish within the documented exit vocabulary
+ *   And every lock file in the store has its record present
+ */
+test("R5.F3: concurrent register and not-found probe stay in vocabulary, no lock without its record", async () => {
+  for (let rep = 0; rep < 10; rep++) {
+    const dir = makeDir();
+    const id = `race${rep}`;
+    const outcomes = await runConcurrent(
+      dir,
+      ["register", "--id", id, "--requester", "q1", "--worker", "w1", "--instruction", "i"],
+      ["consume", "--id", id, "--requester", "q1"],
+    );
+    for (const o of outcomes) assertWithinVocabulary(o.code, `r5f3-race-${rep}`);
+    // invariant: a lock file may exist only while its record exists —
+    // the not-found probe must reject before any lock file is touched
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith(".lock")) continue;
+      // <id>.json.lock guards the record <id>.json (the lock suffix is
+      // appended to the record's full name — slice, don't replace)
+      assert.ok(fs.existsSync(path.join(dir, name.slice(0, -".lock".length))),
+        `rep ${rep}: lock orphan ${name} without its record`);
+    }
+  }
+});
+
+/**
+ * claim: pr-145-review-r5-SC-3/PR145:R5.F3/test_r5_f3_a_legacy_record_without_a_lock_file_still_operates_and_is_serialized_with_the_lock_created_lazily
+ * claim text: a legacy record written directly to the store (no lock file, as older versions left behind) remains fully operable: commands run against it succeed, the lock is created lazily only after the record was confirmed present, and concurrent consumers stay serialized with exactly-once delivery
+ * scenario: Scenario: A legacy record without a lock file stays operable
+ *   Given a record file written directly into the store with no lock file
+ *   And a persisted reply on that record
+ *   When two real mailbox consume processes contend for it
+ *   Then both finish within the exit vocabulary and the reply is delivered exactly once
+ *   And the lock file exists afterwards, created lazily after the record was confirmed
+ */
+test("R5.F3: a legacy record without a lock file still operates and is serialized (lazy lock creation)", async () => {
+  const dir = makeDir();
+  // legacy record: written directly, the way a pre-locking version left it
+  fs.writeFileSync(path.join(dir, "r1.json"), JSON.stringify({
+    requestId: "r1",
+    requester: "q1",
+    worker: "w1",
+    instruction: "i",
+    state: "dispatched",
+    registeredAt: new Date().toISOString(),
+    dispatchedAt: new Date().toISOString(),
+    reply: { status: "DONE", report: "x", worker: "w1", submittedAt: new Date().toISOString() },
+    rejectedReplies: [],
+    delivered: false,
+    deliveredAt: null,
+    paused: false,
+    deliveryAttempts: [],
+  }, null, 2) + "\n");
+  assert.ok(!fs.existsSync(path.join(dir, "r1.json.lock")), "no lock file expected for a legacy record");
+
+  const outcomes = await runConcurrent(
+    dir,
+    ["consume", "--id", "r1", "--requester", "q1"],
+    ["consume", "--id", "r1", "--requester", "q1"],
+  );
+  for (const o of outcomes) assertWithinVocabulary(o.code, "r5f3-legacy");
+  const delivered = outcomes.filter((o) => /delivered reply for r1/.test(o.stdout)).length;
+  assert.equal(delivered, 1, `expected exactly one delivery, got ${delivered}`);
+  // lazy creation: the lock now exists, created only after the record was
+  // confirmed present — never for a missing id
+  assert.ok(fs.existsSync(path.join(dir, "r1.json.lock")), "legacy record gained its lock file lazily");
+});

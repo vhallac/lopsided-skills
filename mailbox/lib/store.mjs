@@ -30,16 +30,35 @@ function recordPath(dir, requestId) {
 
 export { recordPath };
 
-// Serialize a per-request read-modify-write (R2.F1; redesigned per R4.F1):
-// the corrected kernel-released flock locking, shared with the ext/ state
-// helpers. The algorithm (fd-passed `flock -x`, never steal/unlink) lives
-// in lib/file-lock.mjs; this adapter keeps only path derivation and
-// StoreError translation, so body failures propagate unchanged.
-export async function withLock(dir, requestId, body) {
+// Serialize a per-request read-modify-write (R2.F1; redesigned per R4.F1,
+// creation mode per R5.F3): the corrected kernel-released flock locking,
+// shared with the ext/ state helpers. The algorithm (fd-passed `flock -x`,
+// never steal/unlink) lives in lib/file-lock.mjs; this adapter keeps only
+// path derivation and StoreError translation, so body failures propagate
+// unchanged.
+//
+// create=false (every command except register) never introduces a lock for
+// a nonexistent request: the record's existence is confirmed first, and a
+// missing record rejects with exit 4 (the command vocabulary's not-found)
+// before any lock file is touched (A-1: lazy creation only after confirming
+// the record exists; never unlink online). A record without a lock file
+// (legacy record predating the locking design) still operates: the
+// no-create open's missing condition falls back to lazy creation here.
+// A missing flock binary surfaces as a plain acquisition failure (exit 3),
+// never as a missing request.
+export async function withLock(dir, requestId, body, { create = true } = {}) {
   const lockPath = `${recordPath(dir, requestId)}.lock`;
+  if (!create && !(await exists(dir, requestId))) {
+    throw new StoreError(`no request "${requestId}"`, { exit: 4 });
+  }
   try {
-    return await withFileLock(lockPath, body);
+    return await withFileLock(lockPath, body, { create });
   } catch (err) {
+    if (!create && err instanceof LockAcquireError && err.missing) {
+      // Legacy record: exists without a lock file. Only reached after the
+      // existence gate above, so this creation is the A-1 lazy creation.
+      return await withFileLock(lockPath, body, { create: true });
+    }
     if (err instanceof LockAcquireError) {
       if (err.busy) {
         throw new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 });

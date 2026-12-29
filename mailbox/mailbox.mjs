@@ -263,6 +263,9 @@ async function main(argv) {
     }
     case "dispatch": {
       requireOpts(opts, ["id"]);
+      // R5.F3: register is the only command that creates new-request locks;
+      // every other command opens without creation (create: false), so a
+      // nonexistent id rejects with exit 4 and never leaves a lock orphan.
       await withLock(dir, opts.id, async () => {
         const record = await load(dir, opts.id);
         if (!record) throw new CommandExit(STATUS_EXIT.notFound, `no request "${opts.id}"`);
@@ -281,7 +284,7 @@ async function main(argv) {
         record.dispatchedAt = new Date().toISOString();
         await save(dir, record);
         console.log(`dispatched ${opts.id}`);
-      });
+      }, { create: false });
       break;
     }
     case "reply": {
@@ -334,7 +337,7 @@ async function main(argv) {
         };
         await save(dir, record);
         console.log(`reply recorded for ${requestId} (${opts.status})`);
-      });
+      }, { create: false });
       break;
     }
     case "consume": {
@@ -389,7 +392,7 @@ async function main(argv) {
         record.delivered = true;
         record.deliveredAt = new Date().toISOString();
         await note("delivered");
-      });
+      }, { create: false });
       break;
     }
     case "pause": {
@@ -404,7 +407,7 @@ async function main(argv) {
         record.paused = true;
         await save(dir, record);
         console.log(`paused ${opts.id} (delivery held while paused)`);
-      });
+      }, { create: false });
       break;
     }
     case "resume": {
@@ -419,7 +422,7 @@ async function main(argv) {
         record.paused = false;
         await save(dir, record);
         console.log(`resumed ${opts.id} (delivery may proceed)`);
-      });
+      }, { create: false });
       break;
     }
     case "rebind": {
@@ -444,7 +447,7 @@ async function main(argv) {
         record[role] = identity;
         await save(dir, record);
         console.log(`rebound ${opts.id} to ${role} "${identity}"`);
-      });
+      }, { create: false });
       break;
     }
     case "cancel": {
@@ -459,7 +462,7 @@ async function main(argv) {
         record.state = "cancelled";
         await save(dir, record);
         console.log(`cancelled ${opts.id} (no further delivery)`);
-      });
+      }, { create: false });
       break;
     }
     case "watch": {

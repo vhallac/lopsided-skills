@@ -26,10 +26,14 @@ const LOCK_WAIT_MS = 5000;
 // by the locked body are never wrapped and propagate unchanged. `busy` is
 // true only for the wait-timeout busy rejection.
 export class LockAcquireError extends Error {
-  constructor(message, { busy = false } = {}) {
+  constructor(message, { busy = false, missing = false } = {}) {
     super(message);
     this.name = "LockAcquireError";
     this.busy = busy;
+    // true only for a no-create open hitting a missing lock file; never set
+    // by spawn failures, so a missing binary cannot masquerade as a missing
+    // request.
+    this.missing = missing;
   }
 }
 
@@ -37,13 +41,28 @@ export class LockAcquireError extends Error {
  *
  * waitMs is rounded up to the next whole second (`flock -w` takes whole
  * seconds), so the effective wait is ceil(waitMs/1000) seconds.
+ *
+ * create selects the open mode (R5.F3): create=true (the default) opens
+ * with "a" and creates the lock file when missing — the mode for commands
+ * that legitimately introduce a new request (register). create=false opens
+ * read-only without creation: a missing lock file surfaces as a
+ * LockAcquireError with .missing=true, a condition distinct from a flock
+ * spawn failure (which never sets .missing), so a missing binary is never
+ * misreported as a missing request. Callers decide what missing means;
+ * lazy creation (only after confirming the target record exists) is the
+ * caller's retry with create=true.
  */
-export async function withFileLock(lockPath, body, { waitMs = LOCK_WAIT_MS } = {}) {
+export async function withFileLock(lockPath, body, { waitMs = LOCK_WAIT_MS, create = true } = {}) {
   await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
   let handle;
   try {
-    handle = await fs.promises.open(lockPath, "a");
+    handle = await fs.promises.open(lockPath, create ? "a" : "r");
   } catch (err) {
+    if (!create && err.code === "ENOENT") {
+      // Missing lock file in no-create mode: distinguishable from every
+      // other acquisition failure, in particular a flock spawn failure.
+      throw new LockAcquireError(`lock file "${lockPath}" does not exist`, { missing: true });
+    }
     throw new LockAcquireError(`cannot open lock file "${lockPath}": ${err.message}`);
   }
   try {
