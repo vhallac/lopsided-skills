@@ -1,6 +1,6 @@
 # 013 — Mailbox record mutation is serialized by a per-request exclusive lock
 
-**Status:** accepted (amended 2026-11-13; amended 2026-12-27 — lock mechanism redesigned per PR 145 review round 4)
+**Status:** accepted (amended 2026-11-13; amended 2026-12-27 — lock mechanism redesigned per PR 145 review round 4; amended 2026-12-29 — documentation reconciliation: flock runtime requirement, waitMs rounding, crash-release standing requirement)
 
 ## Context
 
