@@ -1663,3 +1663,57 @@ test("R5.F3: a legacy record without a lock file still operates and is serialize
   // confirmed present — never for a missing id
   assert.ok(fs.existsSync(path.join(dir, "r1.json.lock")), "legacy record gained its lock file lazily");
 });
+
+// --- R6.F4: lazy-lock acquisition failure translation ---
+
+/**
+ * claim: pr-145-review-r6-SC-7/PR145:R6.F4/test_r6_f4_a_lazy_lock_acquisition_failure_is_rejected_class_exit_3_never_a_raw_lock_error
+ * claim text: when the A-1 lazy lock creation itself fails to acquire (the creation target cannot be opened), the failure is translated to the rejected-class vocabulary — a clean one-line exit 3, never a raw LockAcquireError or stack trace — and the command works once the path is clear; body failures are not caught by the translation
+ * scenario: Scenario: Lazy lock-acquisition failure is translated
+ *   Given a legacy record that exists without a lock file
+ *   And the store directory denies write, so the lazy creation cannot open the lock file
+ *   When a non-create command resolves the request
+ *   Then the command exits 3 with a clean "cannot lock" message and no raw stack trace
+ *   And the failure is never reported as not-found or as an unhandled lock error
+ *   And once the directory is writable again the same command succeeds
+ */
+test("R6.F4: a lazy lock-acquisition failure is rejected-class exit 3, never a raw lock error", () => {
+  if (process.getuid() === 0) return; // chmod cannot block root
+  const dir = makeDir();
+  // legacy record: written directly, no lock file — the A-1 lazy creation path
+  fs.writeFileSync(path.join(dir, "r1.json"), JSON.stringify({
+    requestId: "r1",
+    requester: "q1",
+    worker: "w1",
+    instruction: "i",
+    state: "dispatched",
+    registeredAt: new Date().toISOString(),
+    dispatchedAt: new Date().toISOString(),
+    reply: null,
+    rejectedReplies: [],
+    delivered: false,
+    deliveredAt: null,
+    paused: false,
+    deliveryAttempts: [],
+  }, null, 2) + "\n");
+  // r-x on the store directory: the no-create open sees the missing lock
+  // file as ENOENT (.missing), and the A-1 lazy creation then fails its
+  // create-mode open with EACCES — the R6.F4 translation path.
+  const lockPath = path.join(dir, "r1.json.lock");
+  fs.chmodSync(dir, 0o500);
+  let err;
+  try { run(dir, "dispatch", "--id", "r1"); err = null; }
+  catch (e) { err = e; }
+  fs.chmodSync(dir, 0o700);
+  assert.ok(err, "expected dispatch to fail when the lazy creation cannot open");
+  assert.equal(err.status, 3);
+  assert.match(err.stderr, /cannot lock request "r1"/);
+  assert.doesNotMatch(err.stderr, /no request "r1"/);
+  assert.ok(!/LockAcquireError/.test(err.stderr), "raw LockAcquireError leaked");
+  assert.ok(!/\n    at /.test(err.stderr), "raw stack trace leaked");
+
+  // recovery: the directory writable again, the command works through the
+  // (now real) lazy creation
+  assert.match(run(dir, "dispatch", "--id", "r1"), /dispatched r1/);
+  assert.ok(fs.existsSync(lockPath), "lock file created lazily after recovery");
+});

@@ -51,20 +51,28 @@ export async function withLock(dir, requestId, body, { create = true } = {}) {
   if (!create && !(await exists(dir, requestId))) {
     throw new StoreError(`no request "${requestId}"`, { exit: 4 });
   }
+  // One translation for every LockAcquireError this adapter surfaces (R6.F4:
+  // the A-1 lazy creation is included). Body failures are never caught here —
+  // only acquisition errors match instanceof below; everything else
+  // propagates unchanged.
+  const lockFailure = (err) => err.busy
+    ? new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 })
+    : new StoreError(`cannot lock request "${requestId}": ${err.message}`, { exit: 3 });
   try {
     return await withFileLock(lockPath, body, { create });
   } catch (err) {
     if (!create && err instanceof LockAcquireError && err.missing) {
       // Legacy record: exists without a lock file. Only reached after the
       // existence gate above, so this creation is the A-1 lazy creation.
-      return await withFileLock(lockPath, body, { create: true });
-    }
-    if (err instanceof LockAcquireError) {
-      if (err.busy) {
-        throw new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 });
+      // Its own acquisition failures translate identically (R6.F4).
+      try {
+        return await withFileLock(lockPath, body, { create: true });
+      } catch (retryErr) {
+        if (retryErr instanceof LockAcquireError) throw lockFailure(retryErr);
+        throw retryErr;
       }
-      throw new StoreError(`cannot lock request "${requestId}": ${err.message}`, { exit: 3 });
     }
+    if (err instanceof LockAcquireError) throw lockFailure(err);
     throw err;
   }
 }
