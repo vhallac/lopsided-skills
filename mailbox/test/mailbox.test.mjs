@@ -1132,6 +1132,124 @@ test("issue-144 watch rejects a timeout above the maximum before watcher start",
   assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
 });
 
+// --- R6.F3: reply/deadline collision arbitration (deterministic seams) ---
+// The deadline's arbitration pass is the observation quantum: a reply visible
+// to that read wins over the overdue deadline, whatever the elapsed time
+// since the nominal deadline. The injectable timer/watcher seams make the
+// collision deterministic — the deadline fires only when the test invokes it.
+
+async function collisionWatch(dir, { realWatch = false } = {}) {
+  let deadlineCb = null;
+  let resolveArmed;
+  const armed = new Promise((resolve) => { resolveArmed = resolve; });
+  const p = watchRecord(dir, "r1", 5000, {
+    // A fake watcher keeps the deadline arbitration the only observer; the
+    // real watch leaves the fs-event path live so both can observe together.
+    watchImpl: realWatch ? fs.watch : () => ({ on() {}, close() {} }),
+    setIntervalImpl: () => null,
+    setTimeoutImpl: (callback) => {
+      deadlineCb = callback; // captured, never scheduled: the test fires it
+      resolveArmed();
+      return null;
+    },
+  });
+  await armed;
+  return { p, fireDeadline: () => deadlineCb() };
+}
+
+/**
+ * claim: pr-145-review-r6-SC-1/PR145:R6.F3/test_r6_f3_a_reply_observed_together_with_the_due_deadline_wins_over_timeout
+ * claim text: when a persisted reply and the due deadline are both observable in the same wait-arbitration quantum, the reply wins — the wait returns the reply rather than timeout, and nothing is consumed
+ * scenario: Scenario: Reply observed together with the due deadline wins
+ *   Given a blocked watch whose deadline is due
+ *   When a reply is persisted and the deadline arbitration runs in the same quantum
+ *   Then the wait returns the reply rather than timeout
+ *   And no consume has happened
+ */
+test("R6.F3: a reply observed together with the due deadline wins over timeout", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const { p, fireDeadline } = await collisionWatch(dir, { realWatch: true });
+
+  run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "in-time");
+  fireDeadline(); // the deadline is due in the same quantum as the reply event
+
+  const record = await p;
+  assert.equal(record.reply.status, "DONE");
+  assert.deepEqual(record.deliveryAttempts, []); // watch never consumes
+});
+
+/**
+ * claim: pr-145-review-r6-SC-2/PR145:R6.F3/test_r6_f3_a_reply_observable_at_the_overdue_deadline_arbitration_wins_regardless_of_elapsed_time
+ * claim text: when the reply is persisted after the nominal deadline elapsed but is observable in the deadline arbitration's read, the reply wins; elapsed time since the nominal deadline is immaterial
+ * scenario: Scenario: Reply observable at the overdue deadline's arbitration wins regardless of elapsed time
+ *   Given a blocked watch whose deadline elapsed long before the arbitration
+ *   When a reply is persisted before the overdue arbitration reads the store
+ *   Then the wait returns the reply rather than timeout
+ */
+test("R6.F3: a reply observable at the overdue deadline's arbitration wins regardless of elapsed time", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const { p, fireDeadline } = await collisionWatch(dir);
+
+  // The injected clock never auto-fires: by construction the nominal deadline
+  // elapsed long before this arbitration runs. The reply lands first; the
+  // observation rule, not elapsed time, decides the outcome.
+  run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "late");
+  fireDeadline();
+
+  const record = await p;
+  assert.equal(record.reply.status, "DONE");
+  assert.deepEqual(record.deliveryAttempts, []);
+});
+
+/**
+ * claim: pr-145-review-r6-SC-3/PR145:R6.F3/test_r6_f3_an_arbitration_observing_only_the_deadline_returns_timeout_exit_5
+ * claim text: when the deadline arbitration observes no persisted reply, the wait returns timeout exit 5 and consumes nothing
+ * scenario: Scenario: Arbitration observing only the deadline returns timeout
+ *   Given a blocked watch with no reply persisted
+ *   When the deadline arbitration runs
+ *   Then the wait returns timeout exit 5 without consuming
+ */
+test("R6.F3: an arbitration observing only the deadline returns timeout exit 5", async () => {
+  const dir = makeDir();
+  setupWatch(dir);
+  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+  const { p, fireDeadline } = await collisionWatch(dir);
+
+  fireDeadline(); // only the deadline is observable: no reply was persisted
+
+  await assert.rejects(p, (err) => err.code === 5 && /timed out/.test(err.message));
+  assert.deepEqual(JSON.parse(run(dir, "show", "--id", "r1")), before);
+});
+
+/**
+ * claim: pr-145-review-r6-SC-4/PR145:R6.F3/test_r6_f3_after_a_returned_timeout_the_later_reply_remains_for_a_subsequent_wait
+ * claim text: once timeout has been returned that result is final — a later reply stays persisted and pending, and a subsequent wait returns it for exactly-once consumption
+ * scenario: Scenario: A returned timeout is final; the later reply remains for a subsequent wait
+ *   Given a wait that already returned timeout
+ *   When a reply is persisted afterwards
+ *   Then the record stays pending and unconsumed
+ *   And a subsequent wait returns the reply, delivered exactly once on consume
+ */
+test("R6.F3: after a returned timeout the later reply remains for a subsequent wait", () => {
+  const dir = makeDir();
+  setupWatch(dir);
+
+  const err = runExpectFailure(dir, "watch", "--id", "r1", "--timeout", "150");
+  assert.equal(err.status, 5);
+  const afterTimeout = JSON.parse(run(dir, "show", "--id", "r1"));
+  assert.equal(afterTimeout.reply, null); // pending, unconsumed
+
+  run(dir, "reply", "--id", "r1", "--worker", "w1", "--status", "DONE", "--report", "late");
+  const record = JSON.parse(run(dir, "watch", "--id", "r1", "--timeout", "5000"));
+  assert.equal(record.reply.status, "DONE");
+  assert.match(run(dir, "consume", "--id", "r1", "--requester", "q1"), /delivered reply/);
+  const delivered = JSON.parse(run(dir, "show", "--id", "r1"))
+    .deliveryAttempts.filter((attempt) => attempt.result === "delivered").length;
+  assert.equal(delivered, 1);
+});
+
 /**
  * claim: pr-145-review-r1-SC-2/PR145:R1.F5/test_issue_144_watch_translates_watcher_creation_failure_to_rejected_class_exit_3
  * claim text: watcher creation failure is rejected-class exit 3 with clean stderr and no raw stack trace

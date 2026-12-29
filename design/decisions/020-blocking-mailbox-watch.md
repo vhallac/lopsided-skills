@@ -124,3 +124,23 @@ initial-show, one-watch, final-show contract below.
 - This record was accepted after the watch implementation and documentation
   reconciliation; the current remediation units reconcile its approved finding
   amendments without re-accepting the decision.
+
+## Amendment (2026-12-29, issue #145 R6.F3): reply/deadline collision arbitration
+
+- The deadline's arbitration pass is the observation quantum: when a persisted
+  reply and the deadline are both observable in the same pass — including the
+  deadline timer's own pre-timeout reload — the reply wins and the wait
+  returns the reply rather than timeout. This is an observation rule, not a
+  timestamp comparison; elapsed time since the nominal deadline, including
+  hundreds of milliseconds, is immaterial when both are first observed
+  together.
+- Rationale: the deadline prevents indefinite blocking and provides failure
+  information; an available reply provides the usable outcome the wait exists
+  to deliver, so it takes precedence in this collision. This is a scoped
+  clarification of issue #144 EXT-3.a's persistence-time wording; other wait,
+  consume/error, and request-lifecycle semantics remain unchanged.
+- If the arbitration observes only the deadline, timeout exit 5 is returned.
+  Once timeout has been returned, that result is final: a later reply remains
+  for a subsequent wait and is not consumed retroactively. Deterministic
+  collision regression tests lock this arbitration in
+  `mailbox/test/mailbox.test.mjs`.
