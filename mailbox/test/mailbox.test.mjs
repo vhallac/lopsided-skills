@@ -1054,8 +1054,8 @@ test("issue-144 watch recovers a missed filesystem event through reload", async 
 });
 
 /**
- * claim: pr-145-review-r6-SC-6/PR145:R6.F2/test_issue_144_watch_detects_a_normal_filesystem_event_reply_within_250_ms
- * claim text: a reply persisted during a blocked wait is detected through its normal filesystem event within 250 ms measured from the reply-persistence commit itself (R6.F2: the previous draft measured after the synchronous reply child had already exited, which made the bound unfalsifiable)
+ * claim: issue-144-EXT-5/E5/test_issue_144_watch_detects_a_normal_filesystem_event_reply_within_250_ms
+ * claim text: a reply persisted during a blocked wait is detected through its normal filesystem event within 250 ms measured from the reply-persistence commit itself (the persistence-based measurement keeps the bound falsifiable)
  * scenario: Scenario: Normal filesystem-event reply detection stays within 250 ms of persistence (issue-144-EXT-5/E5)
  *   Given a watch is blocked on a pending request
  *   When a reply is committed through the real persistence seam and its normal filesystem event is delivered
@@ -1286,24 +1286,26 @@ test("R6.F3: after a returned timeout the later reply remains for a subsequent w
  * scenario: Scenario: Inaccessible record is not not-found
  *   Given a store directory that denies search to the caller
  *   And a record that exists inside it
- *   When a non-create command resolves the request
- *   Then the command exits 3 with a clean one-line message
- *   And the failure is never reported as "no request"
+ *   When two real concurrent CLI processes resolve the request
+ *   Then both commands exit 3 with a clean one-line message
+ *   And neither failure is ever reported as "no request"
  */
-test("R6.F1: a preflight access failure is rejected-class exit 3, never not-found", () => {
+test("R6.F1: a preflight access failure is rejected-class exit 3, never not-found", async () => {
   if (process.getuid() === 0) return; // chmod 000 cannot block root
   const dir = makeDir();
   run(dir, "register", "--id", "r1", "--requester", "q1", "--worker", "w1", "--instruction", "i");
   fs.chmodSync(dir, 0o000);
-  let err;
-  try { run(dir, "dispatch", "--id", "r1"); err = null; }
-  catch (e) { err = e; }
+  // R7.F2: two real concurrent CLI processes must both see the rejected
+  // vocabulary — no interleaved contender may observe not-found or a raw
+  // stack trace from the shared unsearchable directory.
+  const [a, b] = await runConcurrent(dir, ["dispatch", "--id", "r1"], ["dispatch", "--id", "r1"]);
   fs.chmodSync(dir, 0o700);
-  assert.ok(err, "expected dispatch to fail on an unsearchable store dir");
-  assert.equal(err.status, 3);
-  assert.doesNotMatch(err.stderr, /no request "r1"/);
-  assert.match(err.stderr, /^mailbox: /);
-  assert.ok(!/\n    at /.test(err.stderr), "raw stack trace leaked");
+  for (const [i, r] of [a, b].entries()) {
+    assert.equal(r.code, 3, `contender ${i}: expected rejected-class exit 3`);
+    assert.doesNotMatch(r.stderr, /no request "r1"/);
+    assert.match(r.stderr, /^mailbox: /);
+    assert.ok(!/\n    at /.test(r.stderr), `contender ${i}: raw stack trace leaked`);
+  }
   // the record existed all along: access restored, everything works
   assert.match(run(dir, "dispatch", "--id", "r1"), /dispatched r1/);
 });
@@ -1672,12 +1674,12 @@ test("R5.F3: a legacy record without a lock file still operates and is serialize
  * scenario: Scenario: Lazy lock-acquisition failure is translated
  *   Given a legacy record that exists without a lock file
  *   And the store directory denies write, so the lazy creation cannot open the lock file
- *   When a non-create command resolves the request
- *   Then the command exits 3 with a clean "cannot lock" message and no raw stack trace
- *   And the failure is never reported as not-found or as an unhandled lock error
+ *   When two real concurrent CLI processes resolve the request
+ *   Then both commands exit 3 with a clean "cannot lock" message and no raw stack trace
+ *   And neither failure is ever reported as not-found or as an unhandled lock error
  *   And once the directory is writable again the same command succeeds
  */
-test("R6.F4: a lazy lock-acquisition failure is rejected-class exit 3, never a raw lock error", () => {
+test("R6.F4: a lazy lock-acquisition failure is rejected-class exit 3, never a raw lock error", async () => {
   if (process.getuid() === 0) return; // chmod cannot block root
   const dir = makeDir();
   // legacy record: written directly, no lock file — the A-1 lazy creation path
@@ -1701,16 +1703,19 @@ test("R6.F4: a lazy lock-acquisition failure is rejected-class exit 3, never a r
   // create-mode open with EACCES — the R6.F4 translation path.
   const lockPath = path.join(dir, "r1.json.lock");
   fs.chmodSync(dir, 0o500);
-  let err;
-  try { run(dir, "dispatch", "--id", "r1"); err = null; }
-  catch (e) { err = e; }
+  // R7.F2: two real concurrent CLI processes race the same lazy-lock
+  // creation on the unwritable directory; every contender must receive the
+  // translated rejected-class vocabulary, never not-found, a raw
+  // LockAcquireError, or a stack trace.
+  const [a, b] = await runConcurrent(dir, ["dispatch", "--id", "r1"], ["dispatch", "--id", "r1"]);
   fs.chmodSync(dir, 0o700);
-  assert.ok(err, "expected dispatch to fail when the lazy creation cannot open");
-  assert.equal(err.status, 3);
-  assert.match(err.stderr, /cannot lock request "r1"/);
-  assert.doesNotMatch(err.stderr, /no request "r1"/);
-  assert.ok(!/LockAcquireError/.test(err.stderr), "raw LockAcquireError leaked");
-  assert.ok(!/\n    at /.test(err.stderr), "raw stack trace leaked");
+  for (const [i, r] of [a, b].entries()) {
+    assert.equal(r.code, 3, `contender ${i}: expected rejected-class exit 3`);
+    assert.match(r.stderr, /cannot lock request "r1"/);
+    assert.doesNotMatch(r.stderr, /no request "r1"/);
+    assert.ok(!/LockAcquireError/.test(r.stderr), `contender ${i}: raw LockAcquireError leaked`);
+    assert.ok(!/\n    at /.test(r.stderr), `contender ${i}: raw stack trace leaked`);
+  }
 
   // recovery: the directory writable again, the command works through the
   // (now real) lazy creation

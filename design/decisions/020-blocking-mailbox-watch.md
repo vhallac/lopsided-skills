@@ -128,7 +128,7 @@ initial-show, one-watch, final-show contract below.
   reconciliation; the current remediation units reconcile its approved finding
   amendments without re-accepting the decision.
 
-## Amendment (2026-12-29, issue #145 R6.F3): reply/deadline collision arbitration
+## Amendment (2026-12-29, PR #145 R6.F3): reply/deadline collision arbitration
 
 - The deadline's arbitration pass is the observation quantum: when a persisted
   reply and the deadline are both observable in the same pass — including the
