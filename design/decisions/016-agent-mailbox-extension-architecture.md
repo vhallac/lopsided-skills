@@ -1,6 +1,6 @@
 # 016 — The agent-mailbox pi extension shells out to the mailbox CLI and keeps its own state namespaced away from the store
 
-**Status:** accepted (amended 2026-11-14)
+**Status:** accepted (amended 2026-11-14); amended (by 020) on 2026-12-23
 
 ## Context
 
@@ -13,9 +13,10 @@ extension-only state (the pane → session identity bindings) lives.
 - **Subprocess, not reimplementation.** Every tool (`agent_request`,
   `agent_wait`, `agent_reply`, `agent_rebind`, `agent_list`, `agent_pause`,
   `agent_resume`, `agent_cancel`) shells out to `mailbox` (decision 011's
-  bin) and maps its exit vocabulary (0/2/3/4) onto tool errors. The mailbox
-  CLI surface is consumed, not changed — one implementation of the store
-  semantics, no drift.
+  bin) and maps its exit vocabulary (0/2/3/4, plus watch-only 5 under
+  amendment 020) onto tool errors. The existing mailbox CLI surface remains
+  the integration boundary; decision 020 adds only the internal watch command,
+  with no in-process store reimplementation.
 - **Identity bindings live at `<MAILBOX_DIR>/ext/session-identities.json`.**
   The namespace subdirectory keeps extension state out of the store root, so
   the CLI never sees it as request state. Pane name source is `AGENT_PANE`;
@@ -28,10 +29,11 @@ extension-only state (the pane → session identity bindings) lives.
   unset) so a root pane in the herdr-app / hc desktop client — which sets
   only `HC_TERMINAL_ID` — can bind its own identity, matching the manager
   resolution the driver prompts already use.
-- **Blocking waits are extension-internal.** `agent_wait` is a bounded
-  subprocess poll loop on `mailbox show` (read-only) — never an LLM round —
-  and consumes via `mailbox consume`, inheriting exactly-once (decision 012
-  error handling, 013 locking unchanged).
+- **Blocking waits are extension-internal.** `agent_wait` is the initial-`show`,
+  one-watcher, final-`show` sequence specified by amendment 020 — never an LLM
+  round or recurring spawn-polling — and consumes via `mailbox consume`,
+  inheriting exactly-once (decision 012 error handling and 013 locking
+  unchanged).
 - **Failed dispatch self-cancels.** A dispatch failure after a successful
   register triggers `mailbox cancel` (decision 014: cancel is terminal) so no
   half-dispatched register survives.
@@ -45,3 +47,12 @@ extension-only state (the pane → session identity bindings) lives.
   mailbox stays pull-only per decision 011.
 - A future mailbox implementation in-process must keep the exit vocabulary
   and store layout, or this decision must be revisited.
+
+## Amendment by 020 (issue #144, 2026-12-23)
+
+amended (by 020): `agent_wait` replaces its former bounded `mailbox show`
+design with an initial `show`, one internal `mailbox watch` child for the
+remaining deadline, and a final `show` before the existing consume/error path.
+The subprocess CLI boundary, namespaced extension state, and decisions 011,
+013, and 014 remain unchanged; see decision 020 for watch exit 5 and abort
+semantics.

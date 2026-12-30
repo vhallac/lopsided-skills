@@ -159,7 +159,7 @@ test("RC-3/3: cancel aborts the blocked wait; the request stays pending", async 
   const { mailboxDir, requestId } = await setup();
 
   // Cancel a registered active wait (as agent_cancel does against the
-  // in-process registry): the poll loop observes the abort and returns
+  // in-process registry): the active watcher observes the abort and returns
   // without a result.
   const controller = new AbortController();
   registerActiveWait(requestId, controller);
@@ -168,7 +168,6 @@ test("RC-3/3: cancel aborts the blocked wait; the request stays pending", async 
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
     signal: controller.signal,
   });
   const cancelled = cancelWait(requestId);
@@ -196,7 +195,6 @@ test("RC-3/3: cancel aborts the blocked wait; the request stays pending", async 
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
   });
   assert.equal(later.status, "outcome");
   assert.equal(later.reply.report, "delivered after cancel");
@@ -272,7 +270,6 @@ test("agent_pause/agent_resume tool round-trip holds then releases a reply (RC-2
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
   });
   assert.equal(outcome.status, "outcome");
   assert.equal(outcome.reply.report, "tool-level hold");
@@ -286,11 +283,11 @@ test("agent_cancel tool aborts a blocked agent_wait; the request survives (RC-3)
   const cancel = toolByName(pi.registered, "agent_cancel");
 
   const waitPromise = wait.execute("call-1", { requestId, timeoutMs: 10_000 });
-  // The wait registers its AbortController synchronously before its first
-  // poll; give the event loop a tick, then cancel.
+  // The wait registers its AbortController synchronously before its watcher
+  // starts; give the event loop a tick, then cancel.
   await new Promise((resolve) => setImmediate(resolve));
   const cancelResult = await cancel.execute("call-2", { requestId });
-  assert.match(cancelResult.content[0].text, /stays pending and can be waited on later/);
+  assert.match(cancelResult.content[0].text, /consumption may already have committed/);
 
   const waitResult = await waitPromise;
   assert.equal(waitResult.details.status, "cancelled", "wait returned without a result");

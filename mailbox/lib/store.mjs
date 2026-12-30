@@ -8,6 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { LockAcquireError, withFileLock } from "./file-lock.mjs";
+
 export class StoreError extends Error {
   constructor(message, { exit = 2 } = {}) {
     super(message);
@@ -28,45 +30,50 @@ function recordPath(dir, requestId) {
 
 export { recordPath };
 
-const LOCK_POLL_MS = 25;
-const LOCK_WAIT_MS = 5000;
-const LOCK_STALE_MS = 10000; // operations are ms-scale; a holder that lives
-// longer than this (crash) lets the next contender steal the lock.
-
-// Serialize a per-request read-modify-write (R2.F1): the lock file is created
-// exclusively (open wx), retried with backoff, stolen when stale, and always
-// released in finally — including when the body exits via a thrown error.
-export async function withLock(dir, requestId, body) {
+// Serialize a per-request read-modify-write (R2.F1; redesigned per R4.F1,
+// creation mode per R5.F3): the corrected kernel-released flock locking,
+// shared with the ext/ state helpers. The algorithm (fd-passed `flock -x`,
+// never steal/unlink) lives in lib/file-lock.mjs; this adapter keeps only
+// path derivation and StoreError translation, so body failures propagate
+// unchanged.
+//
+// create=false (every command except register) never introduces a lock for
+// a nonexistent request: the record's existence is confirmed first, and a
+// missing record rejects with exit 4 (the command vocabulary's not-found)
+// before any lock file is touched (A-1: lazy creation only after confirming
+// the record exists; never unlink online). A record without a lock file
+// (legacy record predating the locking design) still operates: the
+// no-create open's missing condition falls back to lazy creation here.
+// A missing flock binary surfaces as a plain acquisition failure (exit 3),
+// never as a missing request.
+export async function withLock(dir, requestId, body, { create = true } = {}) {
   const lockPath = `${recordPath(dir, requestId)}.lock`;
-  await fs.promises.mkdir(dir, { recursive: true });
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    let handle;
-    try {
-      handle = await fs.promises.open(lockPath, "wx");
-    } catch (err) {
-      if (err.code !== "EEXIST") {
-        throw new StoreError(`cannot lock request "${requestId}": ${err.message}`, { exit: 3 });
-      }
+  if (!create && !(await exists(dir, requestId))) {
+    throw new StoreError(`no request "${requestId}"`, { exit: 4 });
+  }
+  // One translation for every LockAcquireError this adapter surfaces (R6.F4:
+  // the A-1 lazy creation is included). Body failures are never caught here —
+  // only acquisition errors match instanceof below; everything else
+  // propagates unchanged.
+  const lockFailure = (err) => err.busy
+    ? new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 })
+    : new StoreError(`cannot lock request "${requestId}": ${err.message}`, { exit: 3 });
+  try {
+    return await withFileLock(lockPath, body, { create });
+  } catch (err) {
+    if (!create && err instanceof LockAcquireError && err.missing) {
+      // Legacy record: exists without a lock file. Only reached after the
+      // existence gate above, so this creation is the A-1 lazy creation.
+      // Its own acquisition failures translate identically (R6.F4).
       try {
-        const st = await fs.promises.stat(lockPath);
-        if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-          await fs.promises.rm(lockPath).catch(() => {});
-          continue;
-        }
-      } catch { /* lock vanished between EEXIST and stat — retry */ }
-      if (Date.now() > deadline) {
-        throw new StoreError(`request "${requestId}" is busy (lock held); retry later`, { exit: 3 });
+        return await withFileLock(lockPath, body, { create: true });
+      } catch (retryErr) {
+        if (retryErr instanceof LockAcquireError) throw lockFailure(retryErr);
+        throw retryErr;
       }
-      await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
-      continue;
     }
-    try {
-      return await body();
-    } finally {
-      await handle.close().catch(() => {});
-      await fs.promises.rm(lockPath).catch(() => {});
-    }
+    if (err instanceof LockAcquireError) throw lockFailure(err);
+    throw err;
   }
 }
 
@@ -116,8 +123,12 @@ export async function exists(dir, requestId) {
   try {
     await fs.promises.access(recordPath(dir, requestId));
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (err.code === "ENOENT") return false;
+    // A record we cannot even probe (unsearchable store directory, ...) is a
+    // rejected-class store failure (R6.F1): it must never be reported as
+    // not-found, which would misclassify an existing request as missing.
+    throw new StoreError(`cannot access record "${requestId}": ${err.message}`, { exit: 3 });
   }
 }
 

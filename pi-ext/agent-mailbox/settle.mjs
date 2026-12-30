@@ -6,8 +6,8 @@
 // session_shutdown it sweeps the mailbox for dispatched requests where it is
 // the worker and no reply is persisted, and persists a FAILED outcome whose
 // report says "stopped without a result". Because the outcome is persisted
-// in the mailbox (decision 011 boundary), pending agent_wait poll loops
-// resolve on their next probe and queued follow-up deliveries pick the
+// in the mailbox (decision 011 boundary), pending agent_wait watchers
+// resolve through their final show and queued follow-up deliveries pick the
 // outcome up at the next delivery probe — no extra signaling needed.
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 import { replyOutcome } from "./reply.mjs";

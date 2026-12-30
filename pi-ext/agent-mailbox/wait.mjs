@@ -1,13 +1,15 @@
-// agent_wait (unit-004): the requesting pane blocks on a dispatched request
-// without consuming LLM rounds — the blocking is an in-extension bounded
-// subprocess poll loop on mailbox state (decision 011: the CLI is the only
-// integration boundary), never an LLM round. When the outcome is already
-// persisted the wait returns immediately (EXT-2a); on timeout it returns
-// "no outcome yet" WITHOUT consuming the reply, so the request stays pending
-// and a later wait still receives the outcome (EXT-4c). Delivery itself is
-// exactly-once via `mailbox consume` (decision 012 exit vocabulary).
+// agent_wait: the requesting pane blocks on a dispatched request without
+// consuming LLM rounds. After an initial read-only show, one long-lived
+// mailbox watch child blocks until a reply or the remaining deadline; a final
+// show re-probes before the existing consume path (decision 011). When the
+// outcome is already persisted the wait returns immediately (EXT-2a); on
+// timeout it returns "no outcome yet" WITHOUT consuming the reply, so the
+// request stays pending and a later wait still receives the outcome (EXT-4c).
+// Delivery itself is exactly-once via `mailbox consume` (decision 012).
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 import { resolvePane } from "./identity.mjs";
+
+export const MAX_TIMEOUT_MS = 2147483647;
 
 export class WaitError extends Error {
   constructor(message, { kind = "error" } = {}) {
@@ -21,16 +23,42 @@ function exitToKind(code) {
   return "error";
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Block in one watch child for the remaining deadline. The watch CLI owns
+ * that deadline; timeoutMs: 0 exempts the child from runMailbox's ordinary
+ * 30-second per-invocation timeout. The signal kills the child on abort.
+ */
+async function defaultBlockUntilReply({
+  mailboxDir,
+  requestId,
+  timeoutMs,
+  signal,
+  runMailbox,
+}) {
+  return runMailbox({
+    mailboxDir,
+    args: ["watch", "--id", requestId, "--timeout", String(timeoutMs)],
+    timeoutMs: 0,
+    signal,
+  });
+}
 
 /**
  * Block until the reply for requestId is available, or time out.
- * - Polls `mailbox show --id` (read-only probe: never consumes) on a fixed
- *   interval until `record.reply` is non-null or the deadline passes.
+ * - The initial `mailbox show --id` is read-only and returns an existing
+ *   outcome immediately without starting a watcher.
+ * - A pending request uses one `mailbox watch` child for the remaining
+ *   deadline, followed by a final `mailbox show` re-probe.
  * - On outcome: consumes via `mailbox consume --id --requester` (exactly
  *   once; a second consume is a mailbox-side no-op) and returns the reply.
  * - On timeout: returns { status: "timeout" } without any consume — the
  *   request stays pending (EXT-4c).
+ * - Abort kills the watcher with SIGKILL and returns cancelled without an
+ *   outcome; abort wins result arbitration. Watch-abort/timeout paths do not
+ *   consume. If consume is in flight, consumption may already have committed;
+ *   the request is not cancelled, committed delivery is retained, and a later
+ *   wait returns the persisted outcome without another delivery; otherwise the
+ *   request remains pending.
  * - Unknown requestId surfaces as WaitError kind "not-found" (exit 4).
  * Returns { status: "outcome", requestId, reply, delivered } on success.
  */
@@ -39,10 +67,9 @@ export async function waitForOutcome({
   requestId,
   requesterIdentity,
   timeoutMs = 30_000,
-  pollMs = 250,
   signal, // optional AbortSignal: aborting the wait cancels the WAIT (RC-3), never the request
   runMailbox: runMailboxImpl = defaultRunMailbox,
-  sleepImpl = sleep,
+  blockUntilReplyImpl = defaultBlockUntilReply,
   nowImpl = () => Date.now(),
 }) {
   if (!mailboxDir) throw new WaitError("mailboxDir required");
@@ -55,24 +82,27 @@ export async function waitForOutcome({
     );
   }
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new WaitError("timeoutMs must be a non-negative number");
+  if (timeoutMs > MAX_TIMEOUT_MS) {
+    throw new WaitError("timeoutMs must not exceed 2147483647 ms (2^31-1)");
+  }
 
   // R1.F7: a hung mailbox child is killed by runMailbox's child timeout and
   // surfaces here as a timed-out RequestError — map it to a WaitError so the
   // wait's error vocabulary stays intact. Other rejections propagate unchanged.
-  const run = async (args) => {
+  const run = async (args, runSignal) => {
     try {
-      return await runMailboxImpl({ mailboxDir, args });
+      return await runMailboxImpl({
+        mailboxDir,
+        args,
+        ...(runSignal ? { signal: runSignal } : {}),
+      });
     } catch (err) {
       if (err?.timedOut) throw new WaitError(err.message, { kind: "error" });
       throw err;
     }
   };
 
-  const deadline = nowImpl() + timeoutMs;
-  for (;;) {
-    // RC-3: a cancelled wait returns without a result and without consuming —
-    // the request stays pending and a later wait still receives the outcome.
-    if (signal?.aborted) return { status: "cancelled", requestId };
+  const showRecord = async () => {
     const shown = await run(["show", "--id", requestId]);
     if (shown.code !== 0) {
       // Exit 4 = unknown request (decision 012). Anything else is unexpected.
@@ -81,36 +111,86 @@ export async function waitForOutcome({
         kind: exitToKind(shown.code),
       });
     }
-    let record;
     try {
-      record = JSON.parse(shown.stdout);
+      return JSON.parse(shown.stdout);
     } catch {
       throw new WaitError(`mailbox show returned unparsable output for ${requestId}`);
     }
-    if (record.reply) {
-      // Outcome persisted (EXT-2a: may predate the wait). Consume delivers
-      // it exactly once; a repeated consume is a mailbox-side no-op.
-      const consumed = await run([
+  };
+
+  const consumeRecord = async (record) => {
+    // Outcome persisted (EXT-2a: may predate the wait). Consume delivers it
+    // exactly once; a repeated consume is a mailbox-side no-op.
+    let consumed;
+    try {
+      consumed = await run([
         "consume", "--id", requestId, "--requester", requesterIdentity,
-      ]);
-      if (consumed.code !== 0) {
-        const detail = (consumed.stderr || consumed.stdout).trim();
-        throw new WaitError(`mailbox consume failed (exit ${consumed.code}): ${detail}`);
-      }
-      return {
-        status: "outcome",
-        requestId,
-        reply: record.reply,
-        delivered: record.delivered === true,
-      };
+      ], signal);
+    } catch (err) {
+      if (signal?.aborted) return { status: "cancelled", requestId };
+      throw err;
     }
-    if (nowImpl() >= deadline) {
-      // EXT-4c: "no outcome yet" WITHOUT consuming — the request stays
-      // pending and a later wait still receives the outcome.
-      return { status: "timeout", requestId };
+    if (signal?.aborted) return { status: "cancelled", requestId };
+    if (consumed.code !== 0) {
+      const detail = (consumed.stderr || consumed.stdout).trim();
+      throw new WaitError(`mailbox consume failed (exit ${consumed.code}): ${detail}`);
     }
-    await sleepImpl(Math.min(pollMs, deadline - nowImpl()));
+    return {
+      status: "outcome",
+      requestId,
+      reply: record.reply,
+      delivered: record.delivered === true,
+    };
+  };
+
+  const deadline = nowImpl() + timeoutMs;
+  // RC-3: a cancelled wait returns without a result. Watch-abort/timeout paths
+  // do not consume; if consume is in flight, consumption may already have
+  // committed. The request is not cancelled, committed delivery is not rolled
+  // back, and a later wait returns the persisted outcome without another
+  // delivery; otherwise the request remains pending.
+  if (signal?.aborted) return { status: "cancelled", requestId };
+  let record = await showRecord();
+  if (signal?.aborted) return { status: "cancelled", requestId };
+  if (record.reply) return consumeRecord(record);
+
+  const remaining = deadline - nowImpl();
+  if (remaining <= 0) {
+    // EXT-4c: "no outcome yet" WITHOUT consuming — the request stays pending.
+    return { status: "timeout", requestId };
   }
+
+  let watched;
+  try {
+    watched = await blockUntilReplyImpl({
+      mailboxDir,
+      requestId,
+      timeoutMs: remaining,
+      signal,
+      runMailbox: runMailboxImpl,
+    });
+  } catch (err) {
+    if (signal?.aborted) return { status: "cancelled", requestId };
+    if (err?.timedOut) throw new WaitError(err.message, { kind: "error" });
+    throw err;
+  }
+  if (signal?.aborted) return { status: "cancelled", requestId };
+  if (watched?.code !== 0 && watched?.code !== 5) {
+    const detail = (watched?.stderr || watched?.stdout || "").trim();
+    throw new WaitError(`mailbox watch failed (exit ${watched?.code}): ${detail}`, {
+      kind: exitToKind(watched?.code),
+    });
+  }
+
+  // The final show settles reply-versus-deadline races and keeps consume/error
+  // handling on the existing path. A watch timeout is not consumed.
+  record = await showRecord();
+  if (signal?.aborted) return { status: "cancelled", requestId };
+  if (record.reply) return consumeRecord(record);
+  if (watched.code === 5 || nowImpl() >= deadline) {
+    return { status: "timeout", requestId };
+  }
+  throw new WaitError(`mailbox watch returned without a reply for ${requestId}`);
 }
 
 /**

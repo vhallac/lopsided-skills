@@ -127,10 +127,10 @@ function replyExecute(options) {
 }
 
 /**
- * Real agent_wait execute (unit-004). Blocks in-extension (bounded poll loop
- * over mailbox state — never an LLM round) until the outcome is available,
- * consumes it exactly once, or returns "no outcome yet" on timeout without
- * consuming (EXT-4c: the request stays pending).
+ * Real agent_wait execute (unit-004). Blocks in-extension through an initial
+ * show, one watch child, and a final show (never an LLM round) until the
+ * outcome is available, consumes it exactly once, or returns "no outcome yet"
+ * on timeout without consuming (EXT-4c: the request stays pending).
  */
 function waitExecute(options) {
   return async (_toolCallId, params) => {
@@ -141,8 +141,9 @@ function waitExecute(options) {
         options.requesterIdentity ??
         (await resolveRequesterIdentity({ mailboxDir, paneName }));
       // RC-3: the wait is cancellable in-process. The AbortController is
-      // registered so agent_cancel can abort the blocked poll loop; the
-      // request itself is never touched.
+      // registered so agent_cancel can abort the active watcher; wait
+      // cancellation does not cancel the request or roll back a committed
+      // delivery.
       const controller = new AbortController();
       registerActiveWait(params.requestId, controller);
       let result;
@@ -162,7 +163,7 @@ function waitExecute(options) {
           content: [
             {
               type: "text",
-              text: `wait cancelled for request ${params.requestId}: the wait returned without a result and nothing was consumed; the request stays pending and can be waited on later.`,
+              text: `wait cancelled for request ${params.requestId}: the wait returned without an outcome; abort wins result arbitration; consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending.`,
             },
           ],
           details: { tool: "agent_wait", requestId: params.requestId, status: "cancelled" },
@@ -359,7 +360,7 @@ function cancelExecute(options) {
         content: [
           {
             type: "text",
-            text: `cancelled the blocked wait for request ${params.requestId}: it returns without a result. The request stays pending and can be waited on later.`,
+            text: `cancelled the blocked wait for request ${params.requestId}: it returns without a result; abort wins result arbitration; consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending.`,
           },
         ],
         details: { tool: "agent_cancel", requestId: params.requestId, cancelled: true },
@@ -398,7 +399,11 @@ export function createTools(options = {}) {
         type: "object",
         properties: {
           requestId: { type: "string", description: "Request id to wait on" },
-          timeoutMs: { type: "number", description: "Maximum time to block, milliseconds" },
+          timeoutMs: {
+            type: "number",
+            maximum: 2147483647,
+            description: "Maximum time to block, milliseconds (0 to 2147483647; larger values are rejected)",
+          },
         },
         required: ["requestId"],
       },
@@ -487,7 +492,7 @@ export function createTools(options = {}) {
     name: "agent_cancel",
     label: "Agent Cancel",
     description:
-      "Cancel a blocked agent_wait for a requestId (RC-3): the wait returns without a result; the request itself stays pending and can be waited on later. This does NOT cancel the request.",
+      "Cancel a blocked agent_wait for a requestId (RC-3): the wait returns without a result; abort wins result arbitration and consumption may already have committed. The request is not cancelled; committed delivery is retained and a later wait returns the persisted outcome without another delivery; otherwise the request remains pending. This does NOT cancel the request.",
     parameters: {
       type: "object",
       properties: {
@@ -549,8 +554,9 @@ export default function agentMailboxExtension(pi, options = {}) {
   pi.on("session_shutdown", () => {
     // Settle detection (unit-006, EXT-3a): on shutdown, settle dispatched
     // requests this pane owns without a reply — "stopped without a result",
-    // never DONE. Pending waits resolve on their next poll; queued follow-up
-    // deliveries pick the outcome up at the next delivery probe.
+    // never DONE. Pending waits resolve through their watcher and final
+    // show; queued follow-up deliveries pick the outcome up at the next
+    // delivery probe.
     const paneName = options.paneName ?? resolvePaneName(options);
     settlePendingOnShutdown({ mailboxDir, workerPane: paneName }).catch(() => {
       // Best-effort: if the sweep fails, the request stays pending and

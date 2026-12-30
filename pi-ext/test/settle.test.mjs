@@ -57,7 +57,6 @@ test("EXT-3/EXT-3a: worker settle without reply resolves the pending wait with '
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
   });
   assert.equal(result.status, "outcome");
   assert.equal(result.reply.status, "FAILED");
@@ -68,26 +67,21 @@ test("EXT-3/EXT-3a: worker settle without reply resolves the pending wait with '
 test("EXT-3/EXT-3a: a wait already blocked when the worker settles resolves on the settle sweep", async () => {
   const { mailboxDir, requestId } = await setup();
 
-  // A is blocked in its poll loop when B's session shuts down mid-wait.
-  let polls = 0;
+  // A is blocked in the watcher when B's session shuts down mid-wait.
   const waitPromise = waitForOutcome({
     mailboxDir,
     requestId,
     requesterIdentity: "sess-requester-a",
     timeoutMs: 5_000,
-    pollMs: 20,
-    sleepImpl: async () => {
-      polls += 1;
-      if (polls === 2) {
-        await settlePendingOnShutdown({ mailboxDir, workerPane: "worker-b" });
-      }
+    blockUntilReplyImpl: async () => {
+      await settlePendingOnShutdown({ mailboxDir, workerPane: "worker-b" });
+      return { code: 0, stdout: "", stderr: "" };
     },
   });
   const result = await waitPromise;
   assert.equal(result.status, "outcome");
   assert.equal(result.reply.status, "FAILED");
   assert.match(result.reply.report, /stopped without a result/);
-  assert.ok(polls >= 2);
 });
 
 test("EXT-3/EXT-3a: a queued follow-up delivery surfaces the stopped-without-result outcome", async () => {
