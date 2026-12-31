@@ -298,9 +298,10 @@ function rebindExecute(options) {
 
 /**
  * Recovery controls (unit-008, RC-1..RC-3). Shared execute factory for the
- * inspect/pause/resume/cancel tools: mailbox subprocess for list/pause/
- * resume, in-process abort for cancelling a blocked wait (never `mailbox
- * cancel` — that would destroy the request's reply obligation).
+ * inspect/pause/resume/cancel tools: `agent_list` uses the shared list
+ * operation plus mailbox `show`; pause/resume use mailbox subprocesses, and
+ * cancel is an in-process abort for a blocked wait (never `mailbox cancel` —
+ * that would destroy the request's reply obligation).
  */
 function recoveryExecute(options, { tool, run }) {
 	return async (_toolCallId, params) => {

@@ -10,13 +10,17 @@ extension-only state (the pane → session identity bindings) lives.
 
 ## Decision
 
-- **Subprocess, not reimplementation.** Every tool (`agent_request`,
-  `agent_wait`, `agent_reply`, `agent_rebind`, `agent_list`, `agent_pause`,
-  `agent_resume`, `agent_cancel`) shells out to `mailbox` (decision 011's
-  bin) and maps its exit vocabulary (0/2/3/4, plus watch-only 5 under
-  amendment 020) onto tool errors. The existing mailbox CLI surface remains
-  the integration boundary; decision 020 adds only the internal watch command,
-  with no in-process store reimplementation.
+- **Subprocess, not reimplementation, with the list-only exception in 021.**
+  Every tool (`agent_request`, `agent_wait`, `agent_reply`, `agent_rebind`,
+  `agent_list`, `agent_pause`, `agent_resume`, `agent_cancel`) shells out to
+  `mailbox` (decision 011's bin) for non-list commands and maps its exit
+  vocabulary (0/2/3/4, plus watch-only 5 under amendment 020) onto tool errors.
+  List enumeration in delivery, settle, rebind, recovery, and `agent_list` uses
+  decision 021's shared in-process operation; every non-list mailbox command
+  and per-record flow remains subprocess-based. The existing mailbox CLI
+  surface remains the integration boundary for those flows; decision 020 adds
+  only the internal watch command, with no non-list in-process store
+  reimplementation.
 - **Identity bindings live at `<MAILBOX_DIR>/ext/session-identities.json`.**
   The namespace subdirectory keeps extension state out of the store root, so
   the CLI never sees it as request state. Pane name source is `AGENT_PANE`;
@@ -60,11 +64,11 @@ semantics.
 ## Amendment by 021 (issue #150, 2026-12-31)
 
 Amended (by 021): list enumeration is the sole exception to the extension's
-subprocess rule. Delivery, settle, rebind, recovery, and `agent_list` will call the shared
-`mailbox/lib/list.mjs` operation in process with a caller-resolved directory,
-while every non-list mailbox command remains subprocess-based. The CLI remains
-the public list adapter. See decision 021 for the structured result,
-configuration, warning, and error boundaries.
+subprocess rule. Delivery, settle, rebind, recovery, and `agent_list` call
+the shared `mailbox/lib/list.mjs` operation in process with a caller-resolved
+directory, while every non-list mailbox command remains subprocess-based. The
+CLI remains the public list adapter. See decision 021 for the structured
+result, configuration, warning, and error boundaries.
 
 This amendment does not change decisions 011–014 or 020, the
 namespaced extension state, identity binding, failed-dispatch cancellation,

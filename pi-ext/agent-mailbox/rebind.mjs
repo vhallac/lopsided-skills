@@ -8,8 +8,9 @@
 // explicit rebind (RC-4): the operator (or the replacement session itself)
 // calls agent_rebind, which records the replacement at session_start and
 // rebinds the pending requests' requester identity to the replacement
-// session via `mailbox rebind` (decision 011: the CLI is the only
-// integration boundary).
+// session via `mailbox rebind`. Decision 011 keeps non-list CLI commands at
+// the integration boundary; decision 021 moves only list enumeration to the
+// shared in-process operation.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -188,9 +189,9 @@ export async function rebindPaneRequests({
 	const rebound = [];
 	// The traversal itself is rebindRole's (R1.F3): one implementation of the
 	// list → show → filter → rebind walk for both callers. One rebindRole call
-	// per role with the full from-identity set (R2.F2): the mailbox list is
-	// read once per role (2 list calls total), not once per (role, identity)
-	// pair.
+	// per role with the full from-identity set (R2.F2): the shared list
+	// operation is read once per role (2 list calls total), not once per
+	// (role, identity) pair.
 	for (const role of ["requester", "worker"]) {
 		const { rebound: roleRebound } = await rebindRole({
 			mailboxDir,

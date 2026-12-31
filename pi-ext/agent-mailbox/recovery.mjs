@@ -3,8 +3,9 @@
 // delivery so replies become inspectable state (RC-2), and cancel a blocked
 // agent_wait without losing the request (RC-3).
 //
-// Decision 011: the mailbox CLI is the only integration boundary —
-// inspection, pause, and resume go through `mailbox list/show/pause/resume`.
+// Decision 011 keeps non-list CLI commands at the integration boundary;
+// decision 021 moves list enumeration to the shared operation. Inspection
+// uses that operation plus `mailbox show`; pause and resume use the CLI.
 // Cancelling a WAIT is in-process only: it aborts the extension's active
 // watcher; it NEVER calls `mailbox cancel`, which would cancel the request
 // itself and destroy the reply obligation (a cancelled record binds no outcome).

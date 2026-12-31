@@ -137,8 +137,10 @@ LLM rounds burned on waiting.
 Installation is covered by the `pi` manifest in `package.json` (`extensions`:
 `./pi-ext/agent-mailbox`); `pi install git:github.com/vhallac/lopsided-skills`
 installs it like the skills. The mailbox CLI (same repo, `bin: mailbox`) is
-its backing store — the extension shells out to it; see the section above for
-store location and semantics.
+its backing store — the extension uses the shared list library for list
+enumeration and shells out to the CLI for non-list commands and per-record
+flows (decisions 016 and 021); see the section above for store location and
+semantics.
 
 Pane identity: the extension binds the pane name — read from the
 `AGENT_PANE` environment variable, falling back to `HERDR_PANE_ID` (as set

@@ -75,7 +75,7 @@ handling.
   and CPU contract remain unchanged. The watch child and final/show/consume
   subprocess flows are not list enumeration. Decision 020's general reference
   to decision 016's subprocess integration is qualified only by decision
-  021's proposed list-enumeration exception; no watch semantics change.
+  021's accepted list-enumeration exception; no watch semantics change.
 - **Cross-references:** decisions 011, 013, and 014 remain unchanged. The
   package/bin boundary, unlocked read-only enumeration, atomic-rename writer
   behavior, per-request mutation locks, and terminal cancel semantics are
