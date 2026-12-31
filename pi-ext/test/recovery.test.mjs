@@ -381,6 +381,14 @@ test("agent_cancel with no blocked wait is a clean no-op", async () => {
 	assert.equal(result.details.cancelled, false);
 });
 
+/**
+ * claim: issue-150-EXT-4/E4a-recovery/agent-list-enumeration-error-is-surfaced
+ * claim text: recovery preserves surfaced enumeration errors
+ * scenario: Scenario: Recovery preserves surfaced enumeration failure behavior
+ *   Given agent_list receives an enumeration failure
+ *   When the recovery operation runs
+ *   Then its existing surfaced tool-error behavior is preserved
+ */
 test("agent_list surfaces mailbox failures as tool errors", async () => {
 	// The extension now defaults to the CLI store, so force a store failure
 	// with a path whose parent is a regular file (ENOTDIR).
@@ -393,4 +401,34 @@ test("agent_list surfaces mailbox failures as tool errors", async () => {
 	);
 	const result = await tool.execute("call-1", {});
 	assert.equal(result.details.error, true);
+	assert.match(result.details.reason, /cannot read store directory/);
+	assert.match(result.details.reason, /ENOTDIR/);
+});
+
+/**
+ * claim: issue-150-EXT-2b/E2b-recovery/agent-list-damaged-file-warning-is-not-surfaced
+ * claim text: a successful recovery enumeration ignores damaged-file warnings
+ * scenario: Scenario: Recovery success path does not surface damaged-file warnings
+ *   Given a successful recovery list result contains damaged-file warnings
+ *   When agent_list completes
+ *   Then the warnings are not surfaced as tool errors or success-path output
+ */
+test("recovery does not surface damaged-file warnings", async (t) => {
+	const { mailboxDir, requestId } = await setup();
+	await writeFile(join(mailboxDir, "bad.json"), "garbage{");
+	const output = [];
+	t.mock.method(console, "error", (...args) => output.push(args.join(" ")));
+	t.mock.method(console, "warn", (...args) => output.push(args.join(" ")));
+
+	const pi = fakePi();
+	agentMailboxExtension(pi, { mailboxDir });
+	const tool = toolByName(pi.registered, "agent_list");
+	const result = await tool.execute("call-1", { pendingOnly: true });
+
+	assert.equal(result.details.error, undefined);
+	assert.deepEqual(Object.keys(result.details), ["tool", "records"]);
+	assert.equal(result.details.records.length, 1);
+	assert.equal(result.details.records[0].requestId, requestId);
+	assert.equal(result.content[0].text.includes("bad.json"), false);
+	assert.deepEqual(output, []);
 });

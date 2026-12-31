@@ -13,6 +13,7 @@
 // cancelled, committed delivery is retained, and a later agent_wait returns
 // the persisted outcome without another delivery; otherwise the request
 // remains pending (EXT-4c unchanged).
+import { list } from "../../mailbox/lib/list.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 /** In-process registry of active agent_wait watchers, keyed by requestId. */
@@ -67,19 +68,8 @@ export async function listRecoverable({
 	runMailbox: runMailboxImpl = defaultRunMailbox,
 } = {}) {
 	if (!mailboxDir) throw new TypeError("mailboxDir required");
-	const listed = await runMailboxImpl({
-		mailboxDir,
-		args: pendingOnly ? ["list", "--pending"] : ["list"],
-	});
-	if (listed.code !== 0) {
-		throw new TypeError(
-			`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`,
-		);
-	}
-	const ids = listed.stdout
-		.split("\n")
-		.map((line) => line.split("\t")[0].trim())
-		.filter(Boolean);
+	const listed = await list(mailboxDir, { pendingOnly });
+	const ids = listed.records.map((record) => record.requestId).filter(Boolean);
 	const records = [];
 	for (const requestId of ids) {
 		const shown = await runMailboxImpl({
