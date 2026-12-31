@@ -6,7 +6,7 @@
 // result" outcome — never DONE — and the request stays inspectable (EXT-3a).
 
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -35,6 +35,53 @@ async function setup() {
 	});
 	return { mailboxDir, requestId };
 }
+
+/**
+ * claim: issue-150-EXT-4/E4a-settle/settle-enumeration-failure-is-fail-open
+ * claim text: an enumeration failure settles nothing without surfacing a new error
+ * scenario: Scenario: Settle preserves fail-open enumeration behavior
+ *   Given a settle sweep receives an enumeration failure
+ *   When the sweep runs
+ *   Then it settles nothing without surfacing a new error
+ */
+test("settle enumeration failure is fail-open", async () => {
+	const root = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-"));
+	const mailboxDir = join(root, "not-a-directory");
+	await writeFile(mailboxDir, "not a directory");
+
+	const result = await settlePendingOnShutdown({
+		mailboxDir,
+		workerIdentity: "sess-worker-b",
+	});
+
+	assert.deepEqual(result, { settled: [] });
+});
+
+/**
+ * claim: issue-150-EXT-2b/E2b-settle/settle-damaged-file-warning-is-not-surfaced
+ * claim text: a successful settle enumeration ignores damaged-file warnings
+ * scenario: Scenario: Settle success path does not surface damaged-file warnings
+ *   Given a successful settle list result contains damaged-file warnings
+ *   When the sweep completes
+ *   Then the warnings are not surfaced as tool errors or success-path output
+ */
+test("settle does not surface damaged-file warnings", async (t) => {
+	const { mailboxDir, requestId } = await setup();
+	await writeFile(join(mailboxDir, "bad.json"), "garbage{");
+	const output = [];
+	t.mock.method(console, "error", (...args) => output.push(args.join(" ")));
+	t.mock.method(console, "warn", (...args) => output.push(args.join(" ")));
+
+	const result = await settlePendingOnShutdown({
+		mailboxDir,
+		workerPane: "worker-b",
+	});
+
+	assert.deepEqual(result.settled, [requestId]);
+	assert.deepEqual(result.skipped, { cancelled: 0, failed: 0 });
+	assert.deepEqual(Object.keys(result), ["settled", "skipped"]);
+	assert.deepEqual(output, []);
+});
 
 /**
  * Claim block (unit-006):
