@@ -1,6 +1,6 @@
 // Session identity module unit tests (scaffold contract, unit-001).
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -391,6 +391,57 @@ test("rebindRequester rebinds every undelivered request of the old identity and 
 	// The untouched request keeps its own requester.
 	const shown = await runMailbox({ mailboxDir, args: ["show", "--id", other] });
 	assert.equal(JSON.parse(shown.stdout).requester, "someone-else");
+});
+
+/**
+ * claim: issue-150-EXT-4/E4a-rebind/rebind-enumeration-error-is-surfaced
+ * claim text: rebind preserves surfaced enumeration errors
+ * scenario: Scenario: Rebind preserves surfaced enumeration failure behavior
+ *   Given rebind receives an enumeration failure
+ *   When rebind runs
+ *   Then its existing surfaced error behavior is preserved
+ */
+test("rebind enumeration failure remains surfaced", async () => {
+	const root = await mkdtemp(join(tmpdir(), "agent-mailbox-rebind-"));
+	const mailboxDir = join(root, "not-a-directory");
+	await writeFile(mailboxDir, "not a directory");
+
+	await assert.rejects(
+		rebindRequester({ mailboxDir, fromIdentity: "old", toIdentity: "new" }),
+		(err) =>
+			/cannot read store directory/.test(err.message) &&
+			/ENOTDIR/.test(err.message),
+	);
+});
+
+/**
+ * claim: issue-150-EXT-2b/E2b-rebind/rebind-damaged-file-warning-is-not-surfaced
+ * claim text: a successful rebind enumeration ignores damaged-file warnings
+ * scenario: Scenario: Rebind success path does not surface damaged-file warnings
+ *   Given a successful rebind list result contains damaged-file warnings
+ *   When rebind completes
+ *   Then the warnings are not surfaced as tool errors or success-path output
+ */
+test("rebind does not surface damaged-file warnings", async (t) => {
+	const { mailboxDir, requestId } = await replacedPaneSetup();
+	await writeFile(join(mailboxDir, "bad.json"), "garbage{");
+	const output = [];
+	t.mock.method(console, "error", (...args) => output.push(args.join(" ")));
+	t.mock.method(console, "warn", (...args) => output.push(args.join(" ")));
+
+	const { rebound } = await rebindRequester({
+		mailboxDir,
+		fromIdentity: "sess-1",
+		toIdentity: "sess-2",
+	});
+
+	assert.deepEqual(rebound, [requestId]);
+	assert.deepEqual(output, []);
+	const shown = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", requestId] }))
+			.stdout,
+	);
+	assert.equal(shown.requester, "sess-2");
 });
 
 test("recordReplacement appends and latestReplacement returns the newest entry per pane", async () => {

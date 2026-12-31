@@ -12,6 +12,8 @@
 // integration boundary).
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+
+import { list } from "../../mailbox/lib/list.mjs";
 import { withStateLock } from "./extlock.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
@@ -107,16 +109,8 @@ export async function rebindRole({
 	}
 	if (!toIdentity || typeof toIdentity !== "string")
 		throw new TypeError("toIdentity required");
-	const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
-	if (listed.code !== 0) {
-		throw new TypeError(
-			`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`,
-		);
-	}
-	const ids = listed.stdout
-		.split("\n")
-		.map((line) => line.split("\t")[0].trim())
-		.filter(Boolean);
+	const listed = await list(mailboxDir, { pendingOnly: false });
+	const ids = listed.records.map((record) => record.requestId).filter(Boolean);
 	const rebound = [];
 	for (const requestId of ids) {
 		const shown = await runMailboxImpl({
