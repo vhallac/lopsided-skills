@@ -45,6 +45,10 @@ from typing import Iterable, Iterator, Sequence
 
 MIN_BLOCK_LINES = 6
 
+# Run inventories are an optimization only.  Inventory periods through the
+# block threshold; larger periods safely use the real probe fallback.
+_INVENTORY_PERIOD_LIMIT = MIN_BLOCK_LINES
+
 # Deterministic scan-phase work counter; reset and inspected by the scaling gate.
 SCAN_WORK_UNITS = 0
 PAIR_VISITS = 0
@@ -306,38 +310,7 @@ def _group_intra_pairs(
     def contains(outer: tuple[int, int], inner: tuple[int, int]) -> bool:
         return outer[0] <= inner[0] and inner[1] <= outer[1]
 
-    def run_inventory(doc: _Doc) -> list[tuple[int, int, int]]:
-        """Return certified maximal fixed-period runs on normalized lines.
-
-        Small documents are inventoried exhaustively.  For larger documents the
-        period scan is bounded by O(log N); any unlicensed delta safely takes
-        the real path.  Every emitted triple is directly certified by equality
-        checks, and maximality is not needed for derivation soundness.
-        """
-        texts = doc.texts
-        n = len(texts)
-        if n < 2:
-            return []
-        max_period = n // 2 if n <= 512 else min(n // 2, 4 * n.bit_length())
-        result: list[tuple[int, int, int]] = []
-        for period in range(1, max_period + 1):
-            start = None
-            for i in range(n - period):
-                if texts[i] == texts[i + period]:
-                    if start is None:
-                        start = i
-                elif start is not None:
-                    if i - start >= period:
-                        result.append((start, period, i - start + period))
-                    start = None
-            if start is not None and n - period - start >= period:
-                result.append((start, period, n - start))
-        return result
-
-    inventories: dict[int, list[tuple[int, int, int]]] = {}
-    for doc in docs:
-        if id(doc) not in inventories:
-            inventories[id(doc)] = run_inventory(doc)
+    inventories = {id(doc): _certified_run_inventory(doc) for doc in docs}
 
     positive_by_key: dict[tuple[int, int, int], list[dict]] = {}
     positive_by_pair: dict[tuple[int, int], list[dict]] = {}
@@ -1003,17 +976,22 @@ def _iter_base_blobs(base: str, repo: str) -> Iterator[tuple[str, bytes]]:
 
 
 def _certified_run_inventory(doc: _Doc) -> list[tuple[int, int, int]]:
-    """Certify fixed-period runs on normalized lines with bounded prepass work."""
+    """Return certified fixed-period runs with linearly bounded work.
+
+    Only a fixed number of periods are inventoried.  The real probe remains
+    the fallback for every other alignment, so omitting a run cannot hide a
+    duplicate.  All normalized-line comparisons go through the scan counter.
+    """
     texts = doc.texts
     n = len(texts)
     if n < 2:
         return []
-    max_period = n // 2 if n <= 512 else min(n // 2, 4 * n.bit_length())
+    max_period = min(n // 2, _INVENTORY_PERIOD_LIMIT)
     result: list[tuple[int, int, int]] = []
     for period in range(1, max_period + 1):
         start = None
         for i in range(n - period):
-            if texts[i] == texts[i + period]:
+            if _scan_lines_equal(texts[i], texts[i + period]):
                 if start is None:
                     start = i
             elif start is not None:
@@ -1031,12 +1009,20 @@ def _group_base_side_pairs(
     base_doc: _Doc,
     grouped: dict[tuple[str, ...], set[Location]],
     inventories: dict[int, list[tuple[int, int, int]]],
-    base_inventory: list[tuple[int, int, int]],
+    base_inventory: list[tuple[int, int, int]] | None,
 ) -> None:
     """Pair one streamed base document with the change-side fingerprint index."""
     global PAIR_VISITS
     s = MIN_BLOCK_LINES
-    inventories[id(base_doc)] = base_inventory
+
+    def get_base_inventory() -> list[tuple[int, int, int]]:
+        nonlocal base_inventory
+        if base_inventory is None:
+            base_inventory = inventories.get(id(base_doc))
+        if base_inventory is None:
+            base_inventory = _certified_run_inventory(base_doc)
+        return base_inventory
+
     positive_by_key: dict[tuple[int, int], list[dict]] = {}
     positive_by_pair: dict[int, list[dict]] = {}
     negative_by_key: dict[tuple[int, int], list[dict]] = {}
@@ -1065,7 +1051,7 @@ def _group_base_side_pairs(
 
     def choose_run(record: dict) -> tuple[int, int, int] | None:
         d0 = record["d0"]
-        for run in base_inventory:
+        for run in get_base_inventory():
             start, period, length = run
             if d0 % period:
                 continue
@@ -1222,7 +1208,7 @@ def _group_base_side_pairs(
             return
         PAIR_VISITS += 1
         if doc_a is base_doc:
-            for run in base_inventory:
+            for run in get_base_inventory():
                 result = derive_same(run, doc_idx, start_a, start_b)
                 if result == "fallback":
                     break
@@ -1274,7 +1260,6 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
     index = _build_index(change_docs)
     _group_intra_pairs(change_docs, index, grouped)
     inventories = {id(doc): _certified_run_inventory(doc) for doc in change_docs}
-    base_inventories: dict[str, list[tuple[int, int, int]]] = {}
 
     for path, raw in _iter_base_blobs(base, repo):
         try:
@@ -1283,10 +1268,8 @@ def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanRep
             skipped.append(SkippedFile(path, "not decodable as text"))
             continue
         base_doc = _doc_from_lines(path, text.splitlines(), label=_BASE_LABEL)
-        if path not in base_inventories:
-            base_inventories[path] = _certified_run_inventory(base_doc)
         _group_base_side_pairs(
-            change_docs, index, base_doc, grouped, inventories, base_inventories[path]
+            change_docs, index, base_doc, grouped, inventories, None
         )
 
     # Keep _group_intra_pairs semantics intact, but bound repetitive content

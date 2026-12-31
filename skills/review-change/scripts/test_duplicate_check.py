@@ -809,6 +809,110 @@ def test_non_repetitive_scan_scales_linearly(tmp_path):
     assert large_work <= 5 * small_work
 
 
+# claim: issue-125-PR7:R7.F2/PR7:R7.F2/test_run_inventory_linear_and_fully_counted
+# claim text: run inventory keeps normalized-line comparisons linearly bounded
+#   on unique and periodic documents across 512 lines and avoids base inventory
+#   work when no fingerprint hit needs it
+# scenario: Scenario: Run detection is linear and fully counted (PR7:R7.F2)
+#   Given a unique non-repetitive document of n normalized lines, n below and above 512
+#   When the checker scans it
+#   Then counted normalized-line comparisons, including inventory work, stay within a linear bound
+#   And a no-hit base file in diff mode performs no quadratic inventory prepass
+def test_run_inventory_linear_and_fully_counted(tmp_path):
+    def inventory_scan(lines):
+        doc = dc._doc_from_lines("inventory", lines)
+        previous_work = dc.SCAN_WORK_UNITS
+        dc.SCAN_WORK_UNITS = 0
+        try:
+            runs = dc._certified_run_inventory(doc)
+            work = dc.SCAN_WORK_UNITS
+        finally:
+            dc.SCAN_WORK_UNITS = previous_work
+        return work, runs
+
+    unique_work = {}
+    for size in (511, 512, 513, 1024):
+        work, runs = inventory_scan(
+            [f"unique line {i:05d}" for i in range(size)]
+        )
+        assert runs == []
+        unique_work[size] = work
+    assert all(work > 0 for work in unique_work.values())
+    assert unique_work[511] < unique_work[1024]
+    assert unique_work[511] <= 20 * 511
+    assert unique_work[1024] <= 20 * 1024
+    assert unique_work[1024] <= 4 * unique_work[511]
+
+    row = [f"row {i} padded line" for i in range(6)]
+    small_periodic_work, small_periodic_runs = inventory_scan(row * 64)
+    large_periodic_work, large_periodic_runs = inventory_scan(row * 128)
+    assert small_periodic_runs and large_periodic_runs
+    assert 0 < small_periodic_work < large_periodic_work
+    assert large_periodic_work <= 20 * (6 * 128)
+    assert large_periodic_work <= 4 * small_periodic_work
+
+    def files_scan(size):
+        path = write_file(
+            tmp_path, f"unique-files-{size}.txt",
+            [f"unique line {i:05d}" for i in range(size)],
+        )
+        previous_work = dc.SCAN_WORK_UNITS
+        dc.SCAN_WORK_UNITS = 0
+        try:
+            report = dc.scan_files([path])
+            work = dc.SCAN_WORK_UNITS
+        finally:
+            dc.SCAN_WORK_UNITS = previous_work
+        return work, report.candidates
+
+    small_files = files_scan(511)
+    large_files = files_scan(1024)
+    assert small_files[1] == large_files[1] == ()
+    assert 0 < small_files[0] < large_files[0]
+    assert small_files[0] <= 20 * 511
+    assert large_files[0] <= 20 * 1024
+    assert large_files[0] <= 4 * small_files[0]
+
+    def no_hit_scan(size):
+        root = tmp_path / f"no-hit-{size}"
+        root.mkdir()
+        repo = make_repo(root, {
+            "base.py": [f"base line {i:05d}" for i in range(size)],
+        })
+        base = run_git(repo, "rev-parse", "HEAD")
+        (repo / "head.py").write_text(
+            render([f"head line {i:05d}" for i in range(size)]),
+            encoding="utf-8",
+        )
+        commit_all(repo, "head")
+        original = dc._certified_run_inventory
+        inventory_paths = []
+
+        def counting_inventory(doc):
+            inventory_paths.append(doc.path)
+            return original(doc)
+
+        previous_work = dc.SCAN_WORK_UNITS
+        dc.SCAN_WORK_UNITS = 0
+        dc._certified_run_inventory = counting_inventory
+        try:
+            report = dc.scan_diff(base, "HEAD", repo=str(repo))
+            work = dc.SCAN_WORK_UNITS
+        finally:
+            dc._certified_run_inventory = original
+            dc.SCAN_WORK_UNITS = previous_work
+        assert report.candidates == ()
+        assert "base.py" not in inventory_paths
+        return work
+
+    small_no_hit = no_hit_scan(512)
+    large_no_hit = no_hit_scan(1024)
+    assert 0 < small_no_hit < large_no_hit
+    assert small_no_hit <= 40 * 512
+    assert large_no_hit <= 40 * 1024
+    assert large_no_hit <= 4 * small_no_hit
+
+
 ROW = ["alpha row line", "bravo row line", "charlie row line"]
 ALPHA_BETA = ["alpha", "beta"]
 
