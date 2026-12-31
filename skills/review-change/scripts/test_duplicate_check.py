@@ -1337,13 +1337,44 @@ def report_locations(candidates):
     }
 
 
+# claim: issue-125-PR7:R7.F1/PR7:R7.F1/test_fileset_collapse_nested_block_locations
+# claim text: file-set exact-repeat collapsing keeps each candidate's locations
+#   associated with its own block and preserves cross-file occurrence families
+# scenario: Scenario: File-set collapse preserves block-to-location association (PR7:R7.F1)
+#   Given file A contains a 6-line row repeated 3 times and file B the same 18 lines plus one marker
+#   When the checker scans A and B through the supported --files CLI
+#   Then each reported candidate carries only ranges that contain its own block
+#   And candidates of lengths 6, 12 and 18 each keep their own occurrence locations
+#   And the cross-file A/B occurrence stays in one report family
+def test_fileset_collapse_nested_block_locations(tmp_path):
+    a = write_file(tmp_path, "a.txt", ROW6 * 3)
+    b = write_file(tmp_path, "b.txt", ROW6 * 3 + ["# b marker line"])
+
+    report = dc.scan_files([a, b])
+    actual = sorted(
+        (len(candidate.lines), tuple(locs(candidate)))
+        for candidate in report.candidates
+    )
+    expected = sorted([
+        (6, ((a, 1, 6), (a, 13, 18), (b, 1, 6), (b, 13, 18))),
+        (12, ((a, 1, 12), (a, 7, 18), (b, 1, 12), (b, 7, 18))),
+        (18, ((a, 1, 18), (b, 1, 18))),
+    ])
+    assert actual == expected
+
+    proc = run_cli(["--files", a, b], tmp_path)
+    assert proc.returncode == 0
+    assert "3 duplicated blocks found" in proc.stdout
+
+
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_fileset_report_collapses_exact_repeats_with_all_locations
-# claim text: file-set exact-repeat report collapsing keeps a bounded candidate
-#   count as repetitions double while retaining every occurrence location
-# scenario: Scenario: File-set report stays bounded with every location (PR6:R6.F1)
+# claim text: file-set exact-repeat report collapsing preserves each block's
+#   own locations as repetitions double without relabelling occurrences
+# scenario: Scenario: File-set report preserves block mappings (PR6:R6.F1)
 #   Given two files where A repeats a six-line row N times and B repeats the same content plus one marker
 #   When the checker scans the file set for N and for 4N
-#   Then the candidate count stays stable across the doubling and every occurrence location remains reported
+#   Then every candidate keeps the same block and locations as the uncollapsed report
+#   And every occurrence location remains reported
 def test_fileset_report_collapses_exact_repeats_with_all_locations():
     small_documents = [
         ("a", render(ROW6 * 10)),
@@ -1360,21 +1391,19 @@ def test_fileset_report_collapses_exact_repeats_with_all_locations():
 
     assert len(small_reference) == 10
     assert len(large_reference) == 40
-    assert len(small_actual) == 4
-    assert len(large_actual) == 4
-    assert sorted(len(c.lines) for c in small_actual) == [6, 6, 60, 60]
-    assert sorted(len(c.lines) for c in large_actual) == [6, 6, 240, 240]
+    assert small_actual == small_reference
+    assert large_actual == large_reference
     assert report_locations(small_actual) == report_locations(small_reference)
     assert report_locations(large_actual) == report_locations(large_reference)
 
 
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_fileset_report_disjoint_covered_blocks_keep_representatives
-# claim text: exact-repeat collapsing selects representatives per disjoint
-#   covered block and retains every occurrence location
-# scenario: Scenario: File-set disjoint covered blocks retain independent representatives (PR6:R6.F1)
+# claim text: exact-repeat collapsing merges only identical block content and
+#   retains every location for each distinct block across disjoint regions
+# scenario: Scenario: File-set disjoint covered blocks retain block mappings (PR6:R6.F1)
 #   Given two disjoint regions containing nested exact-repeat blocks
 #   When the checker collapses the file-set report
-#   Then each region retains shortest and longest representatives and every location remains present
+#   Then each distinct block retains its own locations and every location remains present
 def test_fileset_report_disjoint_covered_blocks_keep_representatives():
     unit = ("alpha padded", "beta padded")
 
@@ -1389,8 +1418,9 @@ def test_fileset_report_disjoint_covered_blocks_keep_representatives():
 
     candidates = [candidate(6), candidate(12), candidate(18)]
     collapsed = dc._collapse_file_set_candidates(candidates)
-    assert len(collapsed) == 8
-    assert sorted(len(c.lines) for c in collapsed) == [6, 6, 6, 6, 18, 18, 18, 18]
+    assert {c.lines: tuple(sorted(c.locations)) for c in collapsed} == {
+        c.lines: tuple(sorted(c.locations)) for c in candidates
+    }
     assert report_locations(collapsed) == report_locations(candidates)
 
 
