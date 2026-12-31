@@ -19,16 +19,17 @@ the same block merge into one candidate carrying every location; hits whose two
 locations overlap are dropped -- a block is never a candidate against its own
 location.
 
-Repetitions are collapsed only when their minimal period is shorter than
-MIN_BLOCK_LINES; per-document failure tables make that period detection
-linear. Inside a periodic repetition, a same-phase window start is kept
-exactly when it is separated from the previously kept same-phase start by
+During pairing, repetitions are collapsed only when their minimal period is
+shorter than MIN_BLOCK_LINES; per-document failure tables make that period
+detection linear. Inside a periodic repetition, a same-phase window start is
+kept exactly when it is separated from the previously kept same-phase start by
 at least MIN_BLOCK_LINES normalized lines -- overlapping alignments collapse
 to their phase representative while disjoint copies stay pairable. Pairing
 caches maximal bonds by document pair and relative alignment. A probe contained
 in an already collected bond is redundant; distinct maximal extensions remain
-pairable without resuming all-pairs enumeration. Diff-mode reports retain
-bounded shortest/longest representatives of exact-repeat content families.
+pairable without resuming all-pairs enumeration. Separately, final diff-mode
+reports retain bounded shortest/longest representatives of exact-repeat
+content families, including exact-repeat periods at or above MIN_BLOCK_LINES.
 """
 
 from __future__ import annotations
