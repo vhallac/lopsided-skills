@@ -8,6 +8,7 @@
 // (EXT-4b). Probes run only at turn boundaries (session_start, turn_end) and
 // on an idle poll timer — never mid-run — so a reply that arrives during tool
 // rounds is queued until the next boundary (EXT-4a).
+import { list } from "../../mailbox/lib/list.mjs";
 import { storeDir } from "../../mailbox/lib/store.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
@@ -41,7 +42,7 @@ export function deliveryMessage({ requestId, worker, reply }) {
 /**
  * Probe the mailbox for settled-but-undelivered replies addressed to this
  * requester and deliver each exactly once:
- * - `mailbox list` enumerates request ids (read-only).
+ * - the shared list operation enumerates request ids (read-only).
  * - `mailbox show --id` filters to records where this identity is the
  *   requester, a reply is persisted, and delivery has not happened.
  * - `mailbox consume --id --requester` performs the exactly-once delivery;
@@ -58,12 +59,13 @@ export async function probeDeliveries({
 	runMailbox: runMailboxImpl = defaultRunMailbox,
 }) {
 	if (!mailboxDir || !requesterIdentity) return { delivered: [] };
-	const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
-	if (listed.code !== 0) return { delivered: [] };
-	const ids = listed.stdout
-		.split("\n")
-		.map((line) => line.split("\t")[0].trim())
-		.filter(Boolean);
+	let listed;
+	try {
+		listed = await list(mailboxDir, { pendingOnly: false });
+	} catch {
+		return { delivered: [] };
+	}
+	const ids = listed.records.map((record) => record.requestId).filter(Boolean);
 	const delivered = [];
 	for (const requestId of ids) {
 		if (seen.has(requestId)) continue;

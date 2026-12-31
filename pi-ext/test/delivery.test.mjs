@@ -7,7 +7,7 @@
 // duplicate notifications never produce a duplicate continuation (EXT-4b).
 
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -44,6 +44,58 @@ async function setup({ status = "DONE", report = "checks pass, 17/17" } = {}) {
 	});
 	return { mailboxDir, requestId };
 }
+
+/**
+ * claim: issue-150-EXT-4/E4a-delivery/delivery-enumeration-failure-is-fail-open
+ * claim text: an enumeration failure returns no deliveries without surfacing a tool error
+ * scenario: Scenario: Delivery preserves fail-open enumeration behavior
+ *   Given a delivery probe receives an enumeration failure
+ *   When the probe runs
+ *   Then it returns no deliveries without surfacing a tool error
+ */
+test("delivery enumeration failure is fail-open", async () => {
+	const root = await mkdtemp(join(tmpdir(), "agent-mailbox-delivery-"));
+	const mailboxDir = join(root, "not-a-directory");
+	await writeFile(mailboxDir, "not a directory");
+
+	const sent = [];
+	const result = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push(message),
+	});
+
+	assert.deepEqual(result, { delivered: [] });
+	assert.equal(sent.length, 0);
+});
+
+/**
+ * claim: issue-150-EXT-2b/E2b-delivery/delivery-damaged-file-warning-is-not-surfaced
+ * claim text: a successful delivery enumeration ignores damaged-file warnings
+ * scenario: Scenario: Delivery success path does not surface damaged-file warnings
+ *   Given a successful delivery list result contains damaged-file warnings
+ *   When the delivery probe completes
+ *   Then the warnings are not surfaced as tool errors or success-path output
+ */
+test("delivery does not surface damaged-file warnings", async (t) => {
+	const { mailboxDir } = await setup();
+	await writeFile(join(mailboxDir, "bad.json"), "garbage{");
+	const output = [];
+	t.mock.method(console, "error", (...args) => output.push(args.join(" ")));
+	t.mock.method(console, "warn", (...args) => output.push(args.join(" ")));
+
+	const sent = [];
+	const result = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push(message),
+	});
+
+	assert.equal(result.delivered.length, 1);
+	assert.deepEqual(Object.keys(result), ["delivered"]);
+	assert.equal(sent.length, 1);
+	assert.deepEqual(output, []);
+});
 
 /**
  * Claim block (unit-005):
