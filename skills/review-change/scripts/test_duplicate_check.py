@@ -1118,38 +1118,296 @@ def test_adjacent_period6_row_scan_bounded(tmp_path):
     assert calls[0] <= 5 * 24 * 24
 
 
-def head_grouped(docs, index):
-    """Independent head-401c5d7 all-pairs oracle for differential tests."""
-    previous = (dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS)
-    try:
-        grouped = {}
-        bonds = {}
-        for entries in index.values():
-            for i, (doc_a, start_a) in enumerate(entries):
-                for doc_b, start_b in entries[i + 1:]:
-                    key = (doc_a, doc_b, start_a - start_b)
-                    line_a = docs[doc_a].provenance[start_a]
-                    end_line_a = docs[doc_a].provenance[start_a + dc.MIN_BLOCK_LINES - 1]
-                    line_b = docs[doc_b].provenance[start_b]
-                    end_line_b = docs[doc_b].provenance[start_b + dc.MIN_BLOCK_LINES - 1]
-                    if any(
-                        old_a.start_line <= line_a and end_line_a <= old_a.end_line
-                        and old_b.start_line <= line_b and end_line_b <= old_b.end_line
-                        for old_a, old_b in bonds.get(key, ())
-                    ):
-                        continue
-                    match = dc._extend_match(
-                        docs[doc_a], start_a, docs[doc_b], start_b,
-                        same_doc=(doc_a == doc_b),
-                    )
-                    if match is None:
-                        continue
-                    block, loc_a, loc_b = match
-                    grouped.setdefault(block, set()).update((loc_a, loc_b))
-                    bonds.setdefault(key, []).append((loc_a, loc_b))
-        return grouped
-    finally:
-        dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
+def pinned_candidates(row, fixture, path_map=None):
+    """Materialize literal candidate/location data captured from 401c5d7."""
+    path_map = path_map or {}
+    period = len(row)
+    return [
+        dc.Candidate(
+            lines=tuple(row * (length // period)),
+            locations=tuple(
+                dc.Location(path_map.get(location[0], location[0]), *location[1:])
+                for location in locations
+            ),
+        )
+        for length, locations in fixture[0]
+    ]
+
+
+def pinned_index(fixture):
+    """Expand literal historical index hit ranges without production helpers."""
+    return [
+        (
+            fingerprint,
+            tuple(
+                (doc, first + offset * step)
+                for doc, first, step, count in groups
+                for offset in range(count)
+            ),
+        )
+        for fingerprint, groups in fixture[1]
+    ]
+
+
+def pinned_reference(index, row, fixture, path_map=None):
+    actual_index = [
+        (fingerprint, tuple(hits))
+        for fingerprint, hits in sorted(index.items())
+    ]
+    assert actual_index == pinned_index(fixture)
+    return pinned_candidates(row, fixture, path_map)
+
+
+# Literal candidate/location and index snapshots captured from 401c5d7.
+# Each fixture is (candidate specifications, index specifications).  The
+# known-buggy historical F1 collapse output is deliberately not included.
+INTRA_FIXTURES = {
+    10: (
+        (
+            (6, (('a', 1, 6, ''), ('a', 55, 60, ''), ('b', 1, 6, ''), ('b', 55, 60, ''))),
+            (12, (('a', 1, 12, ''), ('a', 49, 60, ''), ('b', 1, 12, ''), ('b', 49, 60, ''))),
+            (18, (('a', 1, 18, ''), ('a', 43, 60, ''), ('b', 1, 18, ''), ('b', 43, 60, ''))),
+            (24, (('a', 1, 24, ''), ('a', 37, 60, ''), ('b', 1, 24, ''), ('b', 37, 60, ''))),
+            (30, (('a', 1, 30, ''), ('a', 31, 60, ''), ('b', 1, 30, ''), ('b', 31, 60, ''))),
+            (36, (('a', 1, 36, ''), ('a', 25, 60, ''), ('b', 1, 36, ''), ('b', 25, 60, ''))),
+            (42, (('a', 1, 42, ''), ('a', 19, 60, ''), ('b', 1, 42, ''), ('b', 19, 60, ''))),
+            (48, (('a', 1, 48, ''), ('a', 13, 60, ''), ('b', 1, 48, ''), ('b', 13, 60, ''))),
+            (54, (('a', 1, 54, ''), ('a', 7, 60, ''), ('b', 1, 54, ''), ('b', 7, 60, ''))),
+            (60, (('a', 1, 60, ''), ('b', 1, 60, ''))),
+        ),
+        (
+            (5531523441712866477, ((0, 0, 6, 10), (1, 0, 6, 10))),
+            (9442746884917799065, ((0, 2, 6, 9), (1, 2, 6, 9))),
+            (10130070976019277731, ((1, 55, 1, 1),)),
+            (10758125032985364943, ((0, 3, 6, 9), (1, 3, 6, 9))),
+            (11594103334465303159, ((0, 1, 6, 9), (1, 1, 6, 9))),
+            (12641409264984641897, ((0, 4, 6, 9), (1, 4, 6, 9))),
+            (17221703711082538891, ((0, 5, 6, 9), (1, 5, 6, 9))),
+        ),
+    ),
+    40: (
+        (
+            (6, (('a', 1, 6, ''), ('a', 235, 240, ''), ('b', 1, 6, ''), ('b', 235, 240, ''))),
+            (12, (('a', 1, 12, ''), ('a', 229, 240, ''), ('b', 1, 12, ''), ('b', 229, 240, ''))),
+            (18, (('a', 1, 18, ''), ('a', 223, 240, ''), ('b', 1, 18, ''), ('b', 223, 240, ''))),
+            (24, (('a', 1, 24, ''), ('a', 217, 240, ''), ('b', 1, 24, ''), ('b', 217, 240, ''))),
+            (30, (('a', 1, 30, ''), ('a', 211, 240, ''), ('b', 1, 30, ''), ('b', 211, 240, ''))),
+            (36, (('a', 1, 36, ''), ('a', 205, 240, ''), ('b', 1, 36, ''), ('b', 205, 240, ''))),
+            (42, (('a', 1, 42, ''), ('a', 199, 240, ''), ('b', 1, 42, ''), ('b', 199, 240, ''))),
+            (48, (('a', 1, 48, ''), ('a', 193, 240, ''), ('b', 1, 48, ''), ('b', 193, 240, ''))),
+            (54, (('a', 1, 54, ''), ('a', 187, 240, ''), ('b', 1, 54, ''), ('b', 187, 240, ''))),
+            (60, (('a', 1, 60, ''), ('a', 181, 240, ''), ('b', 1, 60, ''), ('b', 181, 240, ''))),
+            (66, (('a', 1, 66, ''), ('a', 175, 240, ''), ('b', 1, 66, ''), ('b', 175, 240, ''))),
+            (72, (('a', 1, 72, ''), ('a', 169, 240, ''), ('b', 1, 72, ''), ('b', 169, 240, ''))),
+            (78, (('a', 1, 78, ''), ('a', 163, 240, ''), ('b', 1, 78, ''), ('b', 163, 240, ''))),
+            (84, (('a', 1, 84, ''), ('a', 157, 240, ''), ('b', 1, 84, ''), ('b', 157, 240, ''))),
+            (90, (('a', 1, 90, ''), ('a', 151, 240, ''), ('b', 1, 90, ''), ('b', 151, 240, ''))),
+            (96, (('a', 1, 96, ''), ('a', 145, 240, ''), ('b', 1, 96, ''), ('b', 145, 240, ''))),
+            (102, (('a', 1, 102, ''), ('a', 139, 240, ''), ('b', 1, 102, ''), ('b', 139, 240, ''))),
+            (108, (('a', 1, 108, ''), ('a', 133, 240, ''), ('b', 1, 108, ''), ('b', 133, 240, ''))),
+            (114, (('a', 1, 114, ''), ('a', 127, 240, ''), ('b', 1, 114, ''), ('b', 127, 240, ''))),
+            (120, (('a', 1, 120, ''), ('a', 121, 240, ''), ('b', 1, 120, ''), ('b', 121, 240, ''))),
+            (126, (('a', 1, 126, ''), ('a', 115, 240, ''), ('b', 1, 126, ''), ('b', 115, 240, ''))),
+            (132, (('a', 1, 132, ''), ('a', 109, 240, ''), ('b', 1, 132, ''), ('b', 109, 240, ''))),
+            (138, (('a', 1, 138, ''), ('a', 103, 240, ''), ('b', 1, 138, ''), ('b', 103, 240, ''))),
+            (144, (('a', 1, 144, ''), ('a', 97, 240, ''), ('b', 1, 144, ''), ('b', 97, 240, ''))),
+            (150, (('a', 1, 150, ''), ('a', 91, 240, ''), ('b', 1, 150, ''), ('b', 91, 240, ''))),
+            (156, (('a', 1, 156, ''), ('a', 85, 240, ''), ('b', 1, 156, ''), ('b', 85, 240, ''))),
+            (162, (('a', 1, 162, ''), ('a', 79, 240, ''), ('b', 1, 162, ''), ('b', 79, 240, ''))),
+            (168, (('a', 1, 168, ''), ('a', 73, 240, ''), ('b', 1, 168, ''), ('b', 73, 240, ''))),
+            (174, (('a', 1, 174, ''), ('a', 67, 240, ''), ('b', 1, 174, ''), ('b', 67, 240, ''))),
+            (180, (('a', 1, 180, ''), ('a', 61, 240, ''), ('b', 1, 180, ''), ('b', 61, 240, ''))),
+            (186, (('a', 1, 186, ''), ('a', 55, 240, ''), ('b', 1, 186, ''), ('b', 55, 240, ''))),
+            (192, (('a', 1, 192, ''), ('a', 49, 240, ''), ('b', 1, 192, ''), ('b', 49, 240, ''))),
+            (198, (('a', 1, 198, ''), ('a', 43, 240, ''), ('b', 1, 198, ''), ('b', 43, 240, ''))),
+            (204, (('a', 1, 204, ''), ('a', 37, 240, ''), ('b', 1, 204, ''), ('b', 37, 240, ''))),
+            (210, (('a', 1, 210, ''), ('a', 31, 240, ''), ('b', 1, 210, ''), ('b', 31, 240, ''))),
+            (216, (('a', 1, 216, ''), ('a', 25, 240, ''), ('b', 1, 216, ''), ('b', 25, 240, ''))),
+            (222, (('a', 1, 222, ''), ('a', 19, 240, ''), ('b', 1, 222, ''), ('b', 19, 240, ''))),
+            (228, (('a', 1, 228, ''), ('a', 13, 240, ''), ('b', 1, 228, ''), ('b', 13, 240, ''))),
+            (234, (('a', 1, 234, ''), ('a', 7, 240, ''), ('b', 1, 234, ''), ('b', 7, 240, ''))),
+            (240, (('a', 1, 240, ''), ('b', 1, 240, ''))),
+        ),
+        (
+            (5531523441712866477, ((0, 0, 6, 40), (1, 0, 6, 40))),
+            (9442746884917799065, ((0, 2, 6, 39), (1, 2, 6, 39))),
+            (10130070976019277731, ((1, 235, 1, 1),)),
+            (10758125032985364943, ((0, 3, 6, 39), (1, 3, 6, 39))),
+            (11594103334465303159, ((0, 1, 6, 39), (1, 1, 6, 39))),
+            (12641409264984641897, ((0, 4, 6, 39), (1, 4, 6, 39))),
+            (17221703711082538891, ((0, 5, 6, 39), (1, 5, 6, 39))),
+        ),
+    ),
+}
+
+ROW7_FIXTURES = {
+    20: (
+        (
+            (7, (('a', 1, 7, ''), ('a', 134, 140, ''), ('b', 1, 7, ''), ('b', 134, 140, ''))),
+            (14, (('a', 1, 14, ''), ('a', 127, 140, ''), ('b', 1, 14, ''), ('b', 127, 140, ''))),
+            (21, (('a', 1, 21, ''), ('a', 120, 140, ''), ('b', 1, 21, ''), ('b', 120, 140, ''))),
+            (28, (('a', 1, 28, ''), ('a', 113, 140, ''), ('b', 1, 28, ''), ('b', 113, 140, ''))),
+            (35, (('a', 1, 35, ''), ('a', 106, 140, ''), ('b', 1, 35, ''), ('b', 106, 140, ''))),
+            (42, (('a', 1, 42, ''), ('a', 99, 140, ''), ('b', 1, 42, ''), ('b', 99, 140, ''))),
+            (49, (('a', 1, 49, ''), ('a', 92, 140, ''), ('b', 1, 49, ''), ('b', 92, 140, ''))),
+            (56, (('a', 1, 56, ''), ('a', 85, 140, ''), ('b', 1, 56, ''), ('b', 85, 140, ''))),
+            (63, (('a', 1, 63, ''), ('a', 78, 140, ''), ('b', 1, 63, ''), ('b', 78, 140, ''))),
+            (70, (('a', 1, 70, ''), ('a', 71, 140, ''), ('b', 1, 70, ''), ('b', 71, 140, ''))),
+            (77, (('a', 1, 77, ''), ('a', 64, 140, ''), ('b', 1, 77, ''), ('b', 64, 140, ''))),
+            (84, (('a', 1, 84, ''), ('a', 57, 140, ''), ('b', 1, 84, ''), ('b', 57, 140, ''))),
+            (91, (('a', 1, 91, ''), ('a', 50, 140, ''), ('b', 1, 91, ''), ('b', 50, 140, ''))),
+            (98, (('a', 1, 98, ''), ('a', 43, 140, ''), ('b', 1, 98, ''), ('b', 43, 140, ''))),
+            (105, (('a', 1, 105, ''), ('a', 36, 140, ''), ('b', 1, 105, ''), ('b', 36, 140, ''))),
+            (112, (('a', 1, 112, ''), ('a', 29, 140, ''), ('b', 1, 112, ''), ('b', 29, 140, ''))),
+            (119, (('a', 1, 119, ''), ('a', 22, 140, ''), ('b', 1, 119, ''), ('b', 22, 140, ''))),
+            (126, (('a', 1, 126, ''), ('a', 15, 140, ''), ('b', 1, 126, ''), ('b', 15, 140, ''))),
+            (133, (('a', 1, 133, ''), ('a', 8, 140, ''), ('b', 1, 133, ''), ('b', 8, 140, ''))),
+            (140, (('a', 1, 140, ''), ('b', 1, 140, ''))),
+        ),
+        (
+            (3570648719445522482, ((0, 6, 7, 19), (1, 6, 7, 19))),
+            (5411503375943124833, ((0, 5, 7, 19), (1, 5, 7, 19))),
+            (5586684549945021205, ((0, 3, 7, 19), (1, 3, 7, 19))),
+            (7801481687450501860, ((1, 135, 1, 1),)),
+            (9056622339475612705, ((0, 1, 7, 20), (1, 1, 7, 20))),
+            (12192903150573146565, ((0, 0, 7, 20), (1, 0, 7, 20))),
+            (13198438256887338206, ((0, 4, 7, 19), (1, 4, 7, 19))),
+            (13545190106622944802, ((0, 2, 7, 19), (1, 2, 7, 19))),
+        ),
+    ),
+    40: (
+        (
+            (7, (('a', 1, 7, ''), ('a', 274, 280, ''), ('b', 1, 7, ''), ('b', 274, 280, ''))),
+            (14, (('a', 1, 14, ''), ('a', 267, 280, ''), ('b', 1, 14, ''), ('b', 267, 280, ''))),
+            (21, (('a', 1, 21, ''), ('a', 260, 280, ''), ('b', 1, 21, ''), ('b', 260, 280, ''))),
+            (28, (('a', 1, 28, ''), ('a', 253, 280, ''), ('b', 1, 28, ''), ('b', 253, 280, ''))),
+            (35, (('a', 1, 35, ''), ('a', 246, 280, ''), ('b', 1, 35, ''), ('b', 246, 280, ''))),
+            (42, (('a', 1, 42, ''), ('a', 239, 280, ''), ('b', 1, 42, ''), ('b', 239, 280, ''))),
+            (49, (('a', 1, 49, ''), ('a', 232, 280, ''), ('b', 1, 49, ''), ('b', 232, 280, ''))),
+            (56, (('a', 1, 56, ''), ('a', 225, 280, ''), ('b', 1, 56, ''), ('b', 225, 280, ''))),
+            (63, (('a', 1, 63, ''), ('a', 218, 280, ''), ('b', 1, 63, ''), ('b', 218, 280, ''))),
+            (70, (('a', 1, 70, ''), ('a', 211, 280, ''), ('b', 1, 70, ''), ('b', 211, 280, ''))),
+            (77, (('a', 1, 77, ''), ('a', 204, 280, ''), ('b', 1, 77, ''), ('b', 204, 280, ''))),
+            (84, (('a', 1, 84, ''), ('a', 197, 280, ''), ('b', 1, 84, ''), ('b', 197, 280, ''))),
+            (91, (('a', 1, 91, ''), ('a', 190, 280, ''), ('b', 1, 91, ''), ('b', 190, 280, ''))),
+            (98, (('a', 1, 98, ''), ('a', 183, 280, ''), ('b', 1, 98, ''), ('b', 183, 280, ''))),
+            (105, (('a', 1, 105, ''), ('a', 176, 280, ''), ('b', 1, 105, ''), ('b', 176, 280, ''))),
+            (112, (('a', 1, 112, ''), ('a', 169, 280, ''), ('b', 1, 112, ''), ('b', 169, 280, ''))),
+            (119, (('a', 1, 119, ''), ('a', 162, 280, ''), ('b', 1, 119, ''), ('b', 162, 280, ''))),
+            (126, (('a', 1, 126, ''), ('a', 155, 280, ''), ('b', 1, 126, ''), ('b', 155, 280, ''))),
+            (133, (('a', 1, 133, ''), ('a', 148, 280, ''), ('b', 1, 133, ''), ('b', 148, 280, ''))),
+            (140, (('a', 1, 140, ''), ('a', 141, 280, ''), ('b', 1, 140, ''), ('b', 141, 280, ''))),
+            (147, (('a', 1, 147, ''), ('a', 134, 280, ''), ('b', 1, 147, ''), ('b', 134, 280, ''))),
+            (154, (('a', 1, 154, ''), ('a', 127, 280, ''), ('b', 1, 154, ''), ('b', 127, 280, ''))),
+            (161, (('a', 1, 161, ''), ('a', 120, 280, ''), ('b', 1, 161, ''), ('b', 120, 280, ''))),
+            (168, (('a', 1, 168, ''), ('a', 113, 280, ''), ('b', 1, 168, ''), ('b', 113, 280, ''))),
+            (175, (('a', 1, 175, ''), ('a', 106, 280, ''), ('b', 1, 175, ''), ('b', 106, 280, ''))),
+            (182, (('a', 1, 182, ''), ('a', 99, 280, ''), ('b', 1, 182, ''), ('b', 99, 280, ''))),
+            (189, (('a', 1, 189, ''), ('a', 92, 280, ''), ('b', 1, 189, ''), ('b', 92, 280, ''))),
+            (196, (('a', 1, 196, ''), ('a', 85, 280, ''), ('b', 1, 196, ''), ('b', 85, 280, ''))),
+            (203, (('a', 1, 203, ''), ('a', 78, 280, ''), ('b', 1, 203, ''), ('b', 78, 280, ''))),
+            (210, (('a', 1, 210, ''), ('a', 71, 280, ''), ('b', 1, 210, ''), ('b', 71, 280, ''))),
+            (217, (('a', 1, 217, ''), ('a', 64, 280, ''), ('b', 1, 217, ''), ('b', 64, 280, ''))),
+            (224, (('a', 1, 224, ''), ('a', 57, 280, ''), ('b', 1, 224, ''), ('b', 57, 280, ''))),
+            (231, (('a', 1, 231, ''), ('a', 50, 280, ''), ('b', 1, 231, ''), ('b', 50, 280, ''))),
+            (238, (('a', 1, 238, ''), ('a', 43, 280, ''), ('b', 1, 238, ''), ('b', 43, 280, ''))),
+            (245, (('a', 1, 245, ''), ('a', 36, 280, ''), ('b', 1, 245, ''), ('b', 36, 280, ''))),
+            (252, (('a', 1, 252, ''), ('a', 29, 280, ''), ('b', 1, 252, ''), ('b', 29, 280, ''))),
+            (259, (('a', 1, 259, ''), ('a', 22, 280, ''), ('b', 1, 259, ''), ('b', 22, 280, ''))),
+            (266, (('a', 1, 266, ''), ('a', 15, 280, ''), ('b', 1, 266, ''), ('b', 15, 280, ''))),
+            (273, (('a', 1, 273, ''), ('a', 8, 280, ''), ('b', 1, 273, ''), ('b', 8, 280, ''))),
+            (280, (('a', 1, 280, ''), ('b', 1, 280, ''))),
+        ),
+        (
+            (3570648719445522482, ((0, 6, 7, 39), (1, 6, 7, 39))),
+            (5411503375943124833, ((0, 5, 7, 39), (1, 5, 7, 39))),
+            (5586684549945021205, ((0, 3, 7, 39), (1, 3, 7, 39))),
+            (7801481687450501860, ((1, 275, 1, 1),)),
+            (9056622339475612705, ((0, 1, 7, 40), (1, 1, 7, 40))),
+            (12192903150573146565, ((0, 0, 7, 40), (1, 0, 7, 40))),
+            (13198438256887338206, ((0, 4, 7, 39), (1, 4, 7, 39))),
+            (13545190106622944802, ((0, 2, 7, 39), (1, 2, 7, 39))),
+        ),
+    ),
+}
+
+BASE_FIXTURES = {
+    10: (
+        (
+            (6, (('added.py', 1, 6, ''), ('added.py', 55, 60, ''), ('base.py', 1, 6, ' (base)'), ('base.py', 55, 60, ' (base)'))),
+            (60, (('added.py', 1, 60, ''), ('base.py', 1, 60, ' (base)'))),
+        ),
+        (
+            (5531523441712866477, ((0, 0, 6, 10),)),
+            (8364242034643722719, ((0, 55, 1, 1),)),
+            (9442746884917799065, ((0, 2, 6, 9),)),
+            (10758125032985364943, ((0, 3, 6, 9),)),
+            (11594103334465303159, ((0, 1, 6, 9),)),
+            (12641409264984641897, ((0, 4, 6, 9),)),
+            (17221703711082538891, ((0, 5, 6, 9),)),
+        ),
+    ),
+    20: (
+        (
+            (6, (('added.py', 1, 6, ''), ('added.py', 115, 120, ''), ('base.py', 1, 6, ' (base)'), ('base.py', 115, 120, ' (base)'))),
+            (120, (('added.py', 1, 120, ''), ('base.py', 1, 120, ' (base)'))),
+        ),
+        (
+            (5531523441712866477, ((0, 0, 6, 20),)),
+            (8364242034643722719, ((0, 115, 1, 1),)),
+            (9442746884917799065, ((0, 2, 6, 19),)),
+            (10758125032985364943, ((0, 3, 6, 19),)),
+            (11594103334465303159, ((0, 1, 6, 19),)),
+            (12641409264984641897, ((0, 4, 6, 19),)),
+            (17221703711082538891, ((0, 5, 6, 19),)),
+        ),
+    ),
+    40: (
+        (
+            (6, (('added.py', 1, 6, ''), ('added.py', 235, 240, ''), ('base.py', 1, 6, ' (base)'), ('base.py', 235, 240, ' (base)'))),
+            (240, (('added.py', 1, 240, ''), ('base.py', 1, 240, ' (base)'))),
+        ),
+        (
+            (5531523441712866477, ((0, 0, 6, 40),)),
+            (8364242034643722719, ((0, 235, 1, 1),)),
+            (9442746884917799065, ((0, 2, 6, 39),)),
+            (10758125032985364943, ((0, 3, 6, 39),)),
+            (11594103334465303159, ((0, 1, 6, 39),)),
+            (12641409264984641897, ((0, 4, 6, 39),)),
+            (17221703711082538891, ((0, 5, 6, 39),)),
+        ),
+    ),
+}
+
+DISJOINT_FIXTURE = (
+    (
+        (6, (('single', 1, 6, ''), ('single', 19, 24, ''))),
+        (12, (('single', 1, 12, ''), ('single', 13, 24, ''))),
+    ),
+    (
+        (41243555946772703, ((0, 0, 6, 4),)),
+        (2741810058747153693, ((0, 1, 6, 3),)),
+        (3608878140776868585, ((0, 3, 6, 3),)),
+        (6938063377504254473, ((0, 5, 6, 3),)),
+        (11561008057818107891, ((0, 4, 6, 3),)),
+        (16031272528810485963, ((0, 2, 6, 3),)),
+    ),
+)
+
+BASE_NEGATIVE_FIXTURE = (
+    (
+        (6, (('single', 1, 6, ''), ('single', 19, 24, ''))),
+        (12, (('single', 1, 12, ''), ('single', 13, 24, ''))),
+    ),
+    (
+        (5531523441712866477, ((0, 0, 6, 4),)),
+        (9442746884917799065, ((0, 2, 6, 3),)),
+        (10758125032985364943, ((0, 3, 6, 3),)),
+        (11594103334465303159, ((0, 1, 6, 3),)),
+        (12641409264984641897, ((0, 4, 6, 3),)),
+        (17221703711082538891, ((0, 5, 6, 3),)),
+    ),
+)
 
 
 def counted_intra_scan(repetitions, row=ROW6):
@@ -1170,22 +1428,22 @@ def counted_intra_scan(repetitions, row=ROW6):
         )
     finally:
         dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
-    reference = head_grouped(docs, index)
+    reference = pinned_reference(index, row, INTRA_FIXTURES[repetitions])
     return (
         visits, iterations, work,
-        dc._sorted_candidates(actual), dc._sorted_candidates(reference),
+        dc._sorted_candidates(actual), reference,
     )
 
 
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_intra_pairing_work_is_linear
 # claim text: intra-diff pairing over a six-line row repeated N times keeps
 #   probe visits and normalized-line extension comparisons linearly bounded while
-#   preserving the head candidate set
+#   preserving the head 401c5d7 candidate set
 # scenario: Scenario: Intra pairing work stays linear under repetition (PR6:R6.F1)
 #   Given two files where A repeats a six-line row N times and B repeats the same content plus one marker
 #   When the checker scans the file set for N and for 4N
 #   Then inner-pair visits and normalized-line extension comparisons grow at most linearly with N
-#   And the grouped candidate set is identical to head 071f266
+#   And the grouped candidate set is identical to head 401c5d7
 def test_intra_pairing_work_is_linear():
     small_visits, _, small_work, small_actual, small_reference = counted_intra_scan(10)
     large_visits, _, large_work, large_actual, large_reference = counted_intra_scan(40)
@@ -1209,13 +1467,13 @@ def test_intra_pairing_work_is_linear():
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_disjoint_alignment_pairing_work_preserves_locations
 # claim text: disjoint repeated-block pairs at one relative alignment retain
 #   every maximal block and occurrence location, while overlapping same-document
-#   targets retain the head None outcome without a candidate
+#   targets retain the historical None outcome at 401c5d7 without a candidate
 # scenario: Scenario: Disjoint alignment pairs retain every location (PR6:R6.F1)
 #   Given two documents with repeated six-line rows and disjoint pairs at alignment -9
 #   And one document with overlapping same-document targets
 #   When the checker scans the documents
 #   Then both disjoint pairs and every occurrence location remain present
-#   And overlapping same-document targets emit the head None outcome without a candidate
+#   And overlapping same-document targets emit the historical None outcome at 401c5d7 without a candidate
 def test_disjoint_alignment_pairing_work_preserves_locations():
     row = [f"row line {i} padded" for i in range(6)]
     other = [f"other line {i} padded" for i in range(6)]
@@ -1235,8 +1493,8 @@ def test_disjoint_alignment_pairing_work_preserves_locations():
     single_index = dc._build_index(single_docs)
     single_actual = {}
     dc._group_intra_pairs(single_docs, single_index, single_actual)
-    assert dc._sorted_candidates(single_actual) == dc._sorted_candidates(
-        head_grouped(single_docs, single_index)
+    assert dc._sorted_candidates(single_actual) == pinned_reference(
+        single_index, row, DISJOINT_FIXTURE
     )
 
 
@@ -1320,47 +1578,7 @@ def test_diff_base_side_report_stays_bounded(tmp_path):
     assert len(large_candidates) <= 2
 
 
-def head_base_report(change_docs, base_docs):
-    """Independent head base-side loop for differential report checks."""
-    previous = (dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS)
-    try:
-        index = dc._build_index(change_docs)
-        grouped = {}
-        dc._group_intra_pairs(change_docs, index, grouped)
-        for base_doc in base_docs:
-            hashes = [dc.line_hash(t) for t in base_doc.texts]
-            bonds = {}
-            for start_b in dc._canonical_window_starts(base_doc.texts):
-                hits = index.get(dc.window_fingerprint(hashes, start_b))
-                for doc_idx, start_a in hits or ():
-                    key = (doc_idx, start_a - start_b)
-                    line_a = change_docs[doc_idx].provenance[start_a]
-                    end_line_a = change_docs[doc_idx].provenance[
-                        start_a + dc.MIN_BLOCK_LINES - 1
-                    ]
-                    line_b = base_doc.provenance[start_b]
-                    end_line_b = base_doc.provenance[start_b + dc.MIN_BLOCK_LINES - 1]
-                    if any(
-                        old_a.start_line <= line_a and end_line_a <= old_a.end_line
-                        and old_b.start_line <= line_b and end_line_b <= old_b.end_line
-                        for old_a, old_b in bonds.get(key, ())
-                    ):
-                        continue
-                    match = dc._extend_match(
-                        change_docs[doc_idx], start_a, base_doc, start_b, same_doc=False
-                    )
-                    if match is None:
-                        continue
-                    block, loc_a, loc_b = match
-                    grouped.setdefault(block, set()).update((loc_a, loc_b))
-                    bonds.setdefault(key, []).append((loc_a, loc_b))
-        representatives = dc._diff_report_representatives(grouped)
-        for block in list(grouped):
-            if block not in representatives:
-                del grouped[block]
-        return tuple(dc._sorted_candidates(grouped))
-    finally:
-        dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
+
 
 
 def counted_base_side_run_scan(tmp_path, repetitions):
@@ -1384,20 +1602,22 @@ def counted_base_side_run_scan(tmp_path, repetitions):
     finally:
         dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
     change_docs = [dc._doc_from_lines("added.py", ROW6 * repetitions + ["# head marker line"])]
-    base_docs = [dc._doc_from_lines("base.py", ROW6 * repetitions, label=dc._BASE_LABEL)]
-    reference = head_base_report(change_docs, base_docs)
+    change_index = dc._build_index(change_docs)
+    reference = tuple(
+        pinned_reference(change_index, ROW6, BASE_FIXTURES[repetitions])
+    )
     return visits, iterations, work, report.candidates, reference
 
 
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_diff_base_side_run_licensed_work_is_linear
 # claim text: base-side pairing over a six-line row repeated N times keeps
 #   probe visits and normalized-line extension comparisons linearly bounded while
-#   preserving the head candidate set
+#   preserving the head 401c5d7 candidate set
 # scenario: Scenario: Base-side pairing work stays linear under repetition (PR6:R6.F1)
 #   Given a base file with a six-line row repeated N times and a head file repeating it plus one marker
 #   When the checker runs --diff for N and for 4N
 #   Then inner-pair visits and normalized-line extension comparisons grow at most linearly with N
-#   And the grouped candidate set is identical to head 071f266
+#   And the grouped candidate set is identical to head 401c5d7
 def test_diff_base_side_run_licensed_work_is_linear(tmp_path):
     small_visits, _, small_work, small_actual, small_reference = counted_base_side_run_scan(tmp_path, 10)
     large_visits, _, large_work, large_actual, large_reference = counted_base_side_run_scan(tmp_path, 40)
@@ -1449,8 +1669,10 @@ def test_pair_derivation_avoids_all_entry_pairs(tmp_path):
             dc._doc_from_lines(a, row7 * repetitions),
             dc._doc_from_lines(b, row7 * repetitions + ["# b marker line"]),
         ]
-        reference = head_grouped(docs, dc._build_index(docs))
-        reference = dc._collapse_file_set_candidates(dc._sorted_candidates(reference))
+        reference = pinned_reference(
+            dc._build_index(docs), row7, ROW7_FIXTURES[repetitions],
+            path_map={"a": a, "b": b},
+        )
         return visits, iterations, work, report.candidates, tuple(reference)
 
     small_visits, small_iterations, small_work, small_actual, small_reference = (
@@ -1482,26 +1704,26 @@ def test_pair_derivation_avoids_all_entry_pairs(tmp_path):
 
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_base_side_overlapping_same_document_stays_negative
 # claim text: overlapping same-document targets in the base-side helper retain
-#   the head None outcome and never emit a positive candidate
+#   the historical None outcome at 401c5d7 and never emit a positive candidate
 # scenario: Scenario: Base-side overlapping same-document targets remain negative (PR6:R6.F1)
 #   Given one document used as both the change-side and base-side document with overlapping periodic targets
 #   When the base-side pairing helper scans it
-#   Then overlapping targets emit the head None outcome and no positive candidate
+#   Then overlapping targets emit the historical None outcome at 401c5d7 and no positive candidate
 def test_base_side_overlapping_same_document_stays_negative():
     doc = dc._doc_from_lines("single", ROW6 * 4)
     index = dc._build_index([doc])
     actual = {}
     inventories = {id(doc): dc._certified_run_inventory(doc)}
     dc._group_base_side_pairs([doc], index, doc, actual, inventories, inventories[id(doc)])
-    assert dc._sorted_candidates(actual) == dc._sorted_candidates(
-        head_grouped([doc], index)
+    assert dc._sorted_candidates(actual) == pinned_reference(
+        index, ROW6, BASE_NEGATIVE_FIXTURE
     )
 
 
 def uncollapsed_fileset_candidates(documents):
     docs = [dc._doc_from_lines(path, text.splitlines()) for path, text in documents]
-    index = dc._build_index(docs)
-    return dc._sorted_candidates(head_grouped(docs, index))
+    repetitions = len(docs[0].texts) // len(ROW6)
+    return pinned_reference(dc._build_index(docs), ROW6, INTRA_FIXTURES[repetitions])
 
 
 def report_locations(candidates):
@@ -1548,7 +1770,7 @@ def test_fileset_collapse_nested_block_locations(tmp_path):
 # scenario: Scenario: File-set report preserves block mappings (PR6:R6.F1)
 #   Given two files where A repeats a six-line row N times and B repeats the same content plus one marker
 #   When the checker scans the file set for N and for 4N
-#   Then every candidate keeps the same block and locations as the uncollapsed report
+#   Then every candidate keeps the same block and locations as the head 401c5d7 uncollapsed fixture
 #   And every occurrence location remains reported
 def test_fileset_report_collapses_exact_repeats_with_all_locations():
     small_documents = [
