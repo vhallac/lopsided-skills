@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import ast
 from bisect import bisect_left, bisect_right
+from heapq import heapify, heappop, heappush
 import hashlib
 import re
 import subprocess
@@ -49,9 +50,11 @@ MIN_BLOCK_LINES = 6
 # block threshold; larger periods safely use the real probe fallback.
 _INVENTORY_PERIOD_LIMIT = MIN_BLOCK_LINES
 
-# Deterministic scan-phase work counter; reset and inspected by the scaling gate.
+# Deterministic work counters; reset and inspected by the scaling gates.
+# PAIR_ITERATIONS counts outer pair iterations, including bond-suppressed probes.
 SCAN_WORK_UNITS = 0
 PAIR_VISITS = 0
+PAIR_ITERATIONS = 0
 
 _FNV64_OFFSET = 0xCBF29CE484222325
 _FNV64_PRIME = 0x100000001B3
@@ -286,6 +289,134 @@ def _build_index(docs: Sequence[_Doc]) -> dict[int, list[tuple[int, int]]]:
     return index
 
 
+def _ceil_div(value: int, divisor: int) -> int:
+    return -((-value) // divisor)
+
+
+def _merge_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+    for start, end in sorted(ranges):
+        if result and start <= result[-1][1] + 1:
+            result[-1] = (result[-1][0], max(result[-1][1], end))
+        else:
+            result.append((start, end))
+    return result
+
+
+def _coverage_ranges(
+    records: list[dict],
+    starts_a: Sequence[int],
+    starts_b: Sequence[int],
+    step: int,
+    diagonal: int,
+    lower: int,
+    upper: int,
+) -> list[tuple[int, int]]:
+    """Return diagonal positions whose windows are already bond-covered."""
+    ranges = []
+    for record in records:
+        interval_a = record["interval_a"]
+        interval_b = record["interval_b"]
+        left = max(
+            lower,
+            _ceil_div(interval_a[0] - starts_a[0], step),
+            _ceil_div(interval_b[0] - starts_b[0], step) - diagonal,
+        )
+        right = min(
+            upper,
+            (interval_a[1] - MIN_BLOCK_LINES - starts_a[0]) // step,
+            (interval_b[1] - MIN_BLOCK_LINES - starts_b[0]) // step - diagonal,
+        )
+        if left <= right:
+            ranges.append((left, right))
+    return _merge_ranges(ranges)
+
+
+def _alignment_diagonals(
+    starts_a: Sequence[int],
+    starts_b: Sequence[int],
+    *,
+    same_doc: bool = False,
+    ordered: bool = False,
+) -> list[tuple[int, int, int, int]] | None:
+    """Return index diagonals for compatible constant-spacing start lists."""
+    steps = []
+    for starts in (starts_a, starts_b):
+        if len(starts) < 2:
+            steps.append(0)
+            continue
+        step = starts[1] - starts[0]
+        if step <= 0 or any(
+            starts[i + 1] - starts[i] != step for i in range(len(starts) - 1)
+        ):
+            return None
+        steps.append(step)
+    step_a, step_b = steps
+    if step_a == 0:
+        step_a = step_b or MIN_BLOCK_LINES
+    if step_b == 0:
+        step_b = step_a
+    if step_a != step_b:
+        return None
+    if same_doc and not ordered:
+        diagonals = range(1, len(starts_a))
+    elif same_doc and ordered:
+        diagonals = range(-len(starts_a) + 1, len(starts_a))
+    else:
+        diagonals = range(-len(starts_a) + 1, len(starts_b))
+    result = []
+    for diagonal in diagonals:
+        lower = max(0, -diagonal)
+        upper = min(len(starts_a) - 1, len(starts_b) - 1 - diagonal)
+        if lower <= upper:
+            result.append((diagonal, lower, upper, step_a))
+    if not same_doc:
+        result.sort(
+            key=lambda item: abs(
+                (starts_b[0] - starts_a[0]) + item[0] * item[3]
+            )
+        )
+    return result
+
+
+def _delta_ordered_pairs(
+    starts_a: Sequence[int],
+    starts_b: Sequence[int],
+    *,
+    same_doc: bool = False,
+    ordered: bool = False,
+) -> Iterator[tuple[int, int, int]]:
+    """Yield bounded-memory alignment-ordered pairs for irregular buckets.
+
+    The heap holds one pair per row, not the all-pairs Cartesian product.
+    Pairs are yielded in alignment order for bounded-memory fallback probing.
+    """
+    unordered_same = same_doc and not ordered
+    if unordered_same:
+        heap = [
+            (starts_a[i] - starts_b[-1], i, len(starts_b) - 1)
+            for i in range(len(starts_a) - 1)
+        ]
+    else:
+        heap = [
+            (starts_a[i] - starts_b[-1], i, len(starts_b) - 1)
+            for i in range(len(starts_a))
+        ]
+    heapify(heap)
+    while heap:
+        delta, i, j = heappop(heap)
+        yield delta, i, j
+        if unordered_same:
+            next_j = j - 1
+            if next_j > i:
+                heappush(
+                    heap, (starts_a[i] - starts_b[next_j], i, next_j)
+                )
+        elif j > 0:
+            next_j = j - 1
+            heappush(heap, (starts_a[i] - starts_b[next_j], i, next_j))
+
+
 def _group_intra_pairs(
     docs: Sequence[_Doc],
     index: dict[int, list[tuple[int, int]]],
@@ -484,15 +615,22 @@ def _group_intra_pairs(
             core_start, core_end, False,
         )
 
+    def is_covered(doc_a, start_a, doc_b, start_b):
+        key = (doc_a, doc_b, start_a - start_b)
+        return any(
+            contained(record, docs[doc_a], start_a, docs[doc_b], start_b)
+            for record in positive_by_key.get(key, ())
+        ) or any(
+            contained(record, docs[doc_a], start_a, docs[doc_b], start_b)
+            for record in negative_by_key.get(key, ())
+        )
+
     def probe(doc_a, start_a, doc_b, start_b):
-        global PAIR_VISITS
+        global PAIR_VISITS, PAIR_ITERATIONS
+        PAIR_ITERATIONS += 1
         key = (doc_a, doc_b, start_a - start_b)
         pair = (doc_a, doc_b)
-        if any(contained(record, docs[doc_a], start_a, docs[doc_b], start_b)
-               for record in positive_by_key.get(key, ())):
-            return
-        if any(contained(record, docs[doc_a], start_a, docs[doc_b], start_b)
-               for record in negative_by_key.get(key, ())):
+        if is_covered(doc_a, start_a, doc_b, start_b):
             return
         PAIR_VISITS += 1
         if pair[0] == pair[1]:
@@ -511,80 +649,6 @@ def _group_intra_pairs(
                     return
         real_probe(doc_a, start_a, doc_b, start_b)
 
-    def ceil_div(value, divisor):
-        return -((-value) // divisor)
-
-    def merge_ranges(ranges):
-        result = []
-        for start, end in sorted(ranges):
-            if result and start <= result[-1][1] + 1:
-                result[-1] = (result[-1][0], max(result[-1][1], end))
-            else:
-                result.append((start, end))
-        return result
-
-    def coverage(key, starts_a, starts_b, diagonal, lower, upper):
-        ranges = []
-        records = list(positive_by_key.get(key, ())) + list(negative_by_key.get(key, ()))
-        for record in records:
-            interval_a = record["interval_a"]
-            interval_b = record["interval_b"]
-            left = max(
-                lower,
-                ceil_div(interval_a[0] - starts_a[0], s),
-                ceil_div(interval_b[0] - starts_b[0], s) - diagonal,
-            )
-            right = min(
-                upper,
-                (interval_a[1] - s - starts_a[0]) // s,
-                (interval_b[1] - s - starts_b[0]) // s - diagonal,
-            )
-            if left <= right:
-                ranges.append((left, right))
-        return merge_ranges(ranges)
-
-    def fast_eligible():
-        required_by_doc = {}
-        for entries in index.values():
-            by_doc = {}
-            for doc, start in entries:
-                by_doc.setdefault(doc, []).append(start)
-            active = [
-                doc for doc, starts in by_doc.items()
-                if len(starts) > 1 or len(by_doc) > 1
-            ]
-            for doc in active:
-                starts = by_doc[doc]
-                required_by_doc.setdefault(doc, []).extend(starts)
-                if any(starts[i + 1] - starts[i] != s for i in range(len(starts) - 1)):
-                    return False
-        for doc_idx, doc in enumerate(docs):
-            if any(doc.provenance[i] != doc.provenance[0] + i
-                   for i in range(len(doc.texts))):
-                return False
-            starts = required_by_doc.get(doc_idx, [])
-            if not starts:
-                continue
-            required = (min(starts), max(starts) + s)
-            if not any(
-                period == s and start <= required[0] and start + length >= required[1]
-                for start, period, length in inventories[id(doc)]
-            ):
-                return False
-        return True
-
-    if not fast_eligible():
-        for entries in index.values():
-            groups = {}
-            for i, (doc_a, start_a) in enumerate(entries):
-                for doc_b, start_b in entries[i + 1:]:
-                    key = (doc_a, doc_b, start_a - start_b)
-                    groups.setdefault(key, []).append((doc_a, start_a, doc_b, start_b))
-            for pairs in groups.values():
-                for doc_a, start_a, doc_b, start_b in pairs:
-                    probe(doc_a, start_a, doc_b, start_b)
-        return
-
     for entries in index.values():
         by_doc = {}
         for doc, start in entries:
@@ -595,24 +659,27 @@ def _group_intra_pairs(
                     continue
                 starts_a = by_doc[doc_a]
                 starts_b = by_doc[doc_b]
-                diagonals = []
-                if doc_a == doc_b:
-                    for diagonal in range(1, len(starts_a)):
-                        diagonals.append((diagonal, 0, len(starts_a) - diagonal - 1))
-                else:
-                    for diagonal in range(-len(starts_b) + 1, len(starts_a)):
-                        lower = max(0, -diagonal)
-                        upper = min(len(starts_a) - 1, len(starts_b) - 1 - diagonal)
-                        if lower <= upper:
-                            diagonals.append((diagonal, lower, upper))
-                    diagonals.sort(
-                        key=lambda item: abs((starts_b[0] - starts_a[0]) + item[0] * s)
-                    )
-                for diagonal, lower, upper in diagonals:
+                same_doc = doc_a == doc_b
+                diagonals = _alignment_diagonals(
+                    starts_a, starts_b, same_doc=same_doc
+                )
+                if diagonals is None:
+                    for _, i, j in _delta_ordered_pairs(
+                        starts_a, starts_b, same_doc=same_doc
+                    ):
+                        start_a, start_b = starts_a[i], starts_b[j]
+                        probe(doc_a, start_a, doc_b, start_b)
+                    continue
+                for diagonal, lower, upper, step in diagonals:
                     key = (doc_a, doc_b, starts_a[lower] - starts_b[lower + diagonal])
                     position = lower
                     while position <= upper:
-                        covered = coverage(key, starts_a, starts_b, diagonal, lower, upper)
+                        records = list(positive_by_key.get(key, ())) + list(
+                            negative_by_key.get(key, ())
+                        )
+                        covered = _coverage_ranges(
+                            records, starts_a, starts_b, step, diagonal, lower, upper
+                        )
                         skipped = False
                         for left, right in covered:
                             if left <= position <= right:
@@ -1196,15 +1263,23 @@ def _group_base_side_pairs(
             start_a, start_b, core_start, core_end, False,
         )
 
-    def probe(doc_idx, start_a, start_b):
-        global PAIR_VISITS
+    def is_covered(doc_idx, start_a, start_b):
         key = (doc_idx, start_a - start_b)
         doc_a = change_docs[doc_idx]
-        if any(contained(record, doc_a, start_a, base_doc, start_b)
-               for record in positive_by_key.get(key, ())):
-            return
-        if any(contained(record, doc_a, start_a, base_doc, start_b)
-               for record in negative_by_key.get(key, ())):
+        return any(
+            contained(record, doc_a, start_a, base_doc, start_b)
+            for record in positive_by_key.get(key, ())
+        ) or any(
+            contained(record, doc_a, start_a, base_doc, start_b)
+            for record in negative_by_key.get(key, ())
+        )
+
+    def probe(doc_idx, start_a, start_b):
+        global PAIR_VISITS, PAIR_ITERATIONS
+        PAIR_ITERATIONS += 1
+        key = (doc_idx, start_a - start_b)
+        doc_a = change_docs[doc_idx]
+        if is_covered(doc_idx, start_a, start_b):
             return
         PAIR_VISITS += 1
         if doc_a is base_doc:
@@ -1224,10 +1299,51 @@ def _group_base_side_pairs(
         real_probe(doc_idx, start_a, start_b)
 
     hashes = [line_hash(t) for t in base_doc.texts]
+    base_starts = {}
     for start_b in _canonical_window_starts(base_doc.texts):
-        hits = index.get(window_fingerprint(hashes, start_b))
-        for doc_idx, start_a in hits or ():
-            probe(doc_idx, start_a, start_b)
+        fingerprint = window_fingerprint(hashes, start_b)
+        base_starts.setdefault(fingerprint, []).append(start_b)
+
+    for fingerprint, hits in index.items():
+        starts_b = base_starts.get(fingerprint)
+        if not starts_b:
+            continue
+        by_doc = {}
+        for doc_idx, start_a in hits:
+            by_doc.setdefault(doc_idx, []).append(start_a)
+        for doc_idx, starts_a in by_doc.items():
+            starts_a.sort()
+            same_doc = change_docs[doc_idx] is base_doc
+            diagonals = _alignment_diagonals(
+                starts_a, starts_b, same_doc=same_doc, ordered=True
+            )
+            if diagonals is None:
+                for _, i, j in _delta_ordered_pairs(
+                    starts_a, starts_b, same_doc=same_doc, ordered=True
+                ):
+                    start_a, start_b = starts_a[i], starts_b[j]
+                    probe(doc_idx, start_a, start_b)
+                continue
+            for diagonal, lower, upper, step in diagonals:
+                key = (doc_idx, starts_a[lower] - starts_b[lower + diagonal])
+                position = lower
+                while position <= upper:
+                    records = list(positive_by_key.get(key, ())) + list(
+                        negative_by_key.get(key, ())
+                    )
+                    covered = _coverage_ranges(
+                        records, starts_a, starts_b, step, diagonal, lower, upper
+                    )
+                    skipped = False
+                    for left, right in covered:
+                        if left <= position <= right:
+                            position = right + 1
+                            skipped = True
+                            break
+                    if skipped:
+                        continue
+                    probe(doc_idx, starts_a[position], starts_b[position + diagonal])
+                    position += 1
 
 
 def scan_diff(base: str, head: str | None = None, *, repo: str = ".") -> ScanReport:

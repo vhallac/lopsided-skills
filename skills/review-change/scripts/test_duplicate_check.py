@@ -1120,7 +1120,7 @@ def test_adjacent_period6_row_scan_bounded(tmp_path):
 
 def head_grouped(docs, index):
     """Independent head-401c5d7 all-pairs oracle for differential tests."""
-    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    previous = (dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS)
     try:
         grouped = {}
         bonds = {}
@@ -1149,27 +1149,31 @@ def head_grouped(docs, index):
                     bonds.setdefault(key, []).append((loc_a, loc_b))
         return grouped
     finally:
-        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+        dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
 
 
-def counted_intra_scan(repetitions):
+def counted_intra_scan(repetitions, row=ROW6):
     docs = [
-        dc._doc_from_lines("a", ROW6 * repetitions),
-        dc._doc_from_lines("b", ROW6 * repetitions + ["# b marker line"]),
+        dc._doc_from_lines("a", row * repetitions),
+        dc._doc_from_lines("b", row * repetitions + ["# b marker line"]),
     ]
-    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    previous = (dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS)
     dc.PAIR_VISITS = 0
+    dc.PAIR_ITERATIONS = 0
     dc.SCAN_WORK_UNITS = 0
     try:
         index = dc._build_index(docs)
         actual = {}
         dc._group_intra_pairs(docs, index, actual)
-        visits, work = dc.PAIR_VISITS, dc.SCAN_WORK_UNITS
+        visits, iterations, work = (
+            dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS
+        )
     finally:
-        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+        dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
     reference = head_grouped(docs, index)
     return (
-        visits, work, dc._sorted_candidates(actual), dc._sorted_candidates(reference)
+        visits, iterations, work,
+        dc._sorted_candidates(actual), dc._sorted_candidates(reference),
     )
 
 
@@ -1183,8 +1187,8 @@ def counted_intra_scan(repetitions):
 #   Then inner-pair visits and normalized-line extension comparisons grow at most linearly with N
 #   And the grouped candidate set is identical to head 071f266
 def test_intra_pairing_work_is_linear():
-    small_visits, small_work, small_actual, small_reference = counted_intra_scan(10)
-    large_visits, large_work, large_actual, large_reference = counted_intra_scan(40)
+    small_visits, _, small_work, small_actual, small_reference = counted_intra_scan(10)
+    large_visits, _, large_work, large_actual, large_reference = counted_intra_scan(40)
 
     assert small_actual == small_reference
     assert large_actual == large_reference
@@ -1318,7 +1322,7 @@ def test_diff_base_side_report_stays_bounded(tmp_path):
 
 def head_base_report(change_docs, base_docs):
     """Independent head base-side loop for differential report checks."""
-    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    previous = (dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS)
     try:
         index = dc._build_index(change_docs)
         grouped = {}
@@ -1356,7 +1360,7 @@ def head_base_report(change_docs, base_docs):
                 del grouped[block]
         return tuple(dc._sorted_candidates(grouped))
     finally:
-        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+        dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
 
 
 def counted_base_side_run_scan(tmp_path, repetitions):
@@ -1368,18 +1372,21 @@ def counted_base_side_run_scan(tmp_path, repetitions):
         render(ROW6 * repetitions + ["# head marker line"]), encoding="utf-8"
     )
     commit_all(repo, "head")
-    previous = (dc.PAIR_VISITS, dc.SCAN_WORK_UNITS)
+    previous = (dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS)
     dc.PAIR_VISITS = 0
+    dc.PAIR_ITERATIONS = 0
     dc.SCAN_WORK_UNITS = 0
     try:
         report = dc.scan_diff(base, "HEAD", repo=str(repo))
-        visits, work = dc.PAIR_VISITS, dc.SCAN_WORK_UNITS
+        visits, iterations, work = (
+            dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS
+        )
     finally:
-        dc.PAIR_VISITS, dc.SCAN_WORK_UNITS = previous
+        dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
     change_docs = [dc._doc_from_lines("added.py", ROW6 * repetitions + ["# head marker line"])]
     base_docs = [dc._doc_from_lines("base.py", ROW6 * repetitions, label=dc._BASE_LABEL)]
     reference = head_base_report(change_docs, base_docs)
-    return visits, work, report.candidates, reference
+    return visits, iterations, work, report.candidates, reference
 
 
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_diff_base_side_run_licensed_work_is_linear
@@ -1392,8 +1399,8 @@ def counted_base_side_run_scan(tmp_path, repetitions):
 #   Then inner-pair visits and normalized-line extension comparisons grow at most linearly with N
 #   And the grouped candidate set is identical to head 071f266
 def test_diff_base_side_run_licensed_work_is_linear(tmp_path):
-    small_visits, small_work, small_actual, small_reference = counted_base_side_run_scan(tmp_path, 10)
-    large_visits, large_work, large_actual, large_reference = counted_base_side_run_scan(tmp_path, 40)
+    small_visits, _, small_work, small_actual, small_reference = counted_base_side_run_scan(tmp_path, 10)
+    large_visits, _, large_work, large_actual, large_reference = counted_base_side_run_scan(tmp_path, 40)
 
     assert small_actual == small_reference
     assert large_actual == large_reference
@@ -1407,6 +1414,70 @@ def test_diff_base_side_run_licensed_work_is_linear(tmp_path):
     assert large_work <= 6 * small_work
     assert len(small_actual) <= 2
     assert len(large_actual) <= 2
+
+
+# claim: issue-125-PR7:R7.F3/PR7:R7.F3/test_pair_derivation_avoids_all_entry_pairs
+# claim text: periodic pairing suppresses covered alignments before entry-pair probing
+#   in both intra and base-side scans while preserving candidate locations
+# scenario: Scenario: Pair derivation avoids all entry pairs (PR7:R7.F3)
+#   Given a 7-line row repeated N times in file-set mode and a 6-line row repeated N times in both base and head in diff mode
+#   When the checker scans at N and at 2N
+#   Then counted outer pair iterations grow sub-quadratically between N and 2N
+#   And probe and extension counters remain separate evidence
+#   And candidate locations are preserved
+def test_pair_derivation_avoids_all_entry_pairs(tmp_path):
+    row7 = [f"row7 {i} padded" for i in range(7)]
+
+    def files_scan(repetitions):
+        a = write_file(tmp_path, f"pair-a-{repetitions}.txt", row7 * repetitions)
+        b = write_file(
+            tmp_path, f"pair-b-{repetitions}.txt",
+            row7 * repetitions + ["# b marker line"],
+        )
+        previous = (dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS)
+        dc.PAIR_VISITS = 0
+        dc.PAIR_ITERATIONS = 0
+        dc.SCAN_WORK_UNITS = 0
+        try:
+            report = dc.scan_files([a, b])
+            visits, iterations, work = (
+                dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS
+            )
+        finally:
+            dc.PAIR_VISITS, dc.PAIR_ITERATIONS, dc.SCAN_WORK_UNITS = previous
+        docs = [
+            dc._doc_from_lines(a, row7 * repetitions),
+            dc._doc_from_lines(b, row7 * repetitions + ["# b marker line"]),
+        ]
+        reference = head_grouped(docs, dc._build_index(docs))
+        reference = dc._collapse_file_set_candidates(dc._sorted_candidates(reference))
+        return visits, iterations, work, report.candidates, tuple(reference)
+
+    small_visits, small_iterations, small_work, small_actual, small_reference = (
+        files_scan(20)
+    )
+    large_visits, large_iterations, large_work, large_actual, large_reference = (
+        files_scan(40)
+    )
+    assert small_actual == small_reference
+    assert large_actual == large_reference
+    assert 0 < small_visits <= small_iterations < large_iterations
+    assert 0 < large_visits <= large_iterations
+    assert large_iterations < 4 * small_iterations
+    assert 0 < small_work < large_work
+
+    small_visits, small_iterations, small_work, small_actual, small_reference = (
+        counted_base_side_run_scan(tmp_path, 20)
+    )
+    large_visits, large_iterations, large_work, large_actual, large_reference = (
+        counted_base_side_run_scan(tmp_path, 40)
+    )
+    assert small_actual == small_reference
+    assert large_actual == large_reference
+    assert 0 < small_visits <= small_iterations < large_iterations
+    assert 0 < large_visits <= large_iterations
+    assert large_iterations < 4 * small_iterations
+    assert 0 < small_work < large_work
 
 
 # claim: issue-125-PR6:R6.F1/PR6:R6.F1/test_base_side_overlapping_same_document_stays_negative
