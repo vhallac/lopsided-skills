@@ -151,51 +151,6 @@ export async function exists(dir, requestId) {
 	}
 }
 
-export async function list(dir, { pendingOnly = false } = {}) {
-	let names;
-	try {
-		names = await fs.promises.readdir(dir);
-	} catch (err) {
-		if (err.code === "ENOENT") return [];
-		// Directory-level enumeration failures (EACCES on the store dir, …) are
-		// rejected-class store failures (R3.F3): a clean one-line message within
-		// the exit vocabulary, never a raw stack — decision 012 holds here too.
-		throw new StoreError(`cannot read store directory: ${err.message}`, {
-			exit: 3,
-		});
-	}
-	const records = [];
-	const damaged = [];
-	for (const name of names) {
-		// Only exact <name>.json record files participate in discovery;
-		// archived superseded records (<id>.cancelled.<ts>.json, R3.F4), lock
-		// files, and tmp files are not live expectations.
-		if (!/^[A-Za-z0-9._-]+\.json$/.test(name) || name.includes(".cancelled."))
-			continue;
-		let record;
-		try {
-			record = JSON.parse(
-				await fs.promises.readFile(path.join(dir, name), "utf8"),
-			);
-		} catch {
-			// A damaged or unreadable file must not wedge pending discovery
-			// (R1.F3/R2.F2): skip it with a warning; the exit code stays within
-			// the documented vocabulary.
-			damaged.push(name);
-			continue;
-		}
-		if (pendingOnly && !isPending(record)) continue;
-		records.push(record);
-	}
-	if (damaged.length) {
-		console.error(
-			`mailbox: warning: skipping unparseable store file(s): ${damaged.join(", ")}`,
-		);
-	}
-	records.sort((a, b) => a.requestId.localeCompare(b.requestId));
-	return records;
-}
-
 // Pending = a live reply expectation: registered (dispatched or not), no
 // reply bound, and not cancelled. Matches the feature file's "discoverable
 // as pending".

@@ -1,6 +1,6 @@
 # 021 — Shared mailbox list library owns enumeration, while callers own configuration and adaptation
 
-**Status:** proposed
+**Status:** accepted
 
 ## Context
 
@@ -85,12 +85,11 @@ handling.
 ## Consequences
 
 The CLI and all extension list consumers share one enumeration implementation
-without sharing configuration or output policy. This is a proposed internal
-interface change only; it does not authorize implementation before operator
-acceptance, and it does not change the store format or public CLI/tool
+without sharing configuration or output policy. This is an internal
+interface change; it does not change the store format or public CLI/tool
 behavior.
 
-## Proposed amendment to decision 016
+## Amendment to decision 016
 
 Decision 016's subprocess rule is amended for list enumeration only: the
 extension's delivery, settle, rebind, recovery, and `agent_list` consumers may

@@ -1,6 +1,6 @@
 # 016 — The agent-mailbox pi extension shells out to the mailbox CLI and keeps its own state namespaced away from the store
 
-**Status:** accepted (amended 2026-11-14); amended (by 020) on 2026-12-23; proposed amendment (by 021) on 2026-12-31
+**Status:** accepted (amended 2026-11-14); amended (by 020) on 2026-12-23; amended (by 021) on 2026-12-31
 
 ## Context
 
@@ -57,16 +57,16 @@ The subprocess CLI boundary, namespaced extension state, and decisions 011,
 013, and 014 remain unchanged; see decision 020 for watch exit 5 and abort
 semantics.
 
-## Proposed amendment by 021 (issue #150, 2026-12-31)
+## Amendment by 021 (issue #150, 2026-12-31)
 
-Proposed: list enumeration is the sole exception to the extension's subprocess
-rule. Delivery, settle, rebind, recovery, and `agent_list` will call the shared
+Amended (by 021): list enumeration is the sole exception to the extension's
+subprocess rule. Delivery, settle, rebind, recovery, and `agent_list` will call the shared
 `mailbox/lib/list.mjs` operation in process with a caller-resolved directory,
 while every non-list mailbox command remains subprocess-based. The CLI remains
-the public list adapter. See proposed decision 021 for the structured result,
+the public list adapter. See decision 021 for the structured result,
 configuration, warning, and error boundaries.
 
-This proposed amendment does not change decisions 011–014 or 020, the
+This amendment does not change decisions 011–014 or 020, the
 namespaced extension state, identity binding, failed-dispatch cancellation,
-or any watch timeout/abort/consume semantics. Operator acceptance is required
-before implementation.
+or any watch timeout/abort/consume semantics. Operator acceptance clears
+implementation under this amendment.

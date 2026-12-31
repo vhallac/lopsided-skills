@@ -15,6 +15,7 @@ import { test } from "node:test";
 const CLI = new URL("../mailbox.mjs", import.meta.url).pathname;
 
 import { promisify } from "node:util";
+import { list as sharedList } from "../lib/list.mjs";
 import { load, save } from "../lib/store.mjs";
 import { watchRecord } from "../mailbox.mjs";
 
@@ -233,6 +234,10 @@ function runExpectFailure(dir, ...args) {
 
 function makeDir() {
 	return fs.mkdtempSync(path.join(os.tmpdir(), "mailbox-test-"));
+}
+
+function writeRecord(dir, name, record) {
+	fs.writeFileSync(path.join(dir, name), JSON.stringify(record));
 }
 
 function setupWatch(dir) {
@@ -1770,6 +1775,153 @@ test("list is empty before any registration and filters by pending", () => {
 		"i",
 	);
 	assert.equal(run(dir, "list").split("\n").filter(Boolean).length, 1);
+});
+
+/**
+ * claim: issue-150-SC-1/1/pending-only-shared-list
+ * claim text: pendingOnly returns only live pending records
+ * scenario: Scenario: Pending-only shared list returns only pending live records
+ *   Given a store containing pending and settled records
+ *   When the shared list operation is called with pendingOnly true
+ *   Then only pending live records are returned
+ */
+test("Pending-only shared list returns only pending live records", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "z.json", { requestId: "z", state: "pending", reply: null });
+	writeRecord(dir, "a.json", {
+		requestId: "a",
+		state: "done",
+		reply: { status: "DONE" },
+	});
+	writeRecord(dir, "c.json", {
+		requestId: "c",
+		state: "cancelled",
+		reply: null,
+	});
+
+	const result = await sharedList(dir, { pendingOnly: true });
+	assert.deepEqual(
+		result.records.map((record) => record.requestId),
+		["z"],
+	);
+	assert.deepEqual(result.warnings, []);
+});
+
+/**
+ * claim: issue-150-SC-2/2/sorted-records-and-warnings
+ * claim text: shared enumeration returns sorted live records and structured warnings
+ * scenario: Scenario: Shared list returns sorted live records and warnings
+ *   Given a store containing live records in non-sorted order and a damaged file
+ *   When the shared list operation enumerates without a pending filter
+ *   Then sorted live records are returned
+ *   And the damaged file is reported as a warning
+ */
+/**
+ * claim: issue-150-EXT-2b/2b/damaged-store-file
+ * claim text: a damaged store file is skipped and its warning retained
+ * scenario: Scenario: Damaged store file is skipped with a retained warning
+ *   Given a store containing a damaged file and valid records
+ *   When the shared list operation enumerates
+ *   Then the valid records are returned and the damaged file warning is retained
+ */
+test("Shared list returns sorted live records and warnings", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "z.json", { requestId: "z", state: "pending", reply: null });
+	writeRecord(dir, "a.json", {
+		requestId: "a",
+		state: "done",
+		reply: { status: "DONE" },
+	});
+	fs.writeFileSync(path.join(dir, "bad.json"), "garbage{");
+
+	const result = await sharedList(dir);
+	assert.deepEqual(
+		result.records.map((record) => record.requestId),
+		["a", "z"],
+	);
+	assert.deepEqual(result.warnings, [
+		{ code: "unparseable-store-file", files: ["bad.json"] },
+	]);
+});
+
+/**
+ * claim: issue-150-SC-3/3/cli-output-and-warning-routing
+ * claim text: the CLI preserves tab-separated output and warning routing
+ * scenario: Scenario: CLI preserves list output and warning routing
+ *   Given a store containing valid records and a damaged file
+ *   When mailbox list runs
+ *   Then the existing tab-separated stdout is preserved
+ *   And the existing warning line is written to stderr
+ *   And the exit status is successful
+ */
+test("CLI preserves list output and warning routing", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "z.json", {
+		requestId: "z",
+		state: "done",
+		reply: { status: "DONE" },
+	});
+	writeRecord(dir, "a.json", { requestId: "a", state: "pending", reply: null });
+	fs.writeFileSync(path.join(dir, "bad.json"), "garbage{");
+
+	const { stdout, stderr } = await execFileP(process.execPath, [CLI, "list"], {
+		env: { ...process.env, MAILBOX_DIR: dir },
+		encoding: "utf8",
+	});
+	assert.equal(stdout, "a\tpending\tno-outcome\nz\tdone\thas-outcome\n");
+	assert.equal(
+		stderr,
+		"mailbox: warning: skipping unparseable store file(s): bad.json\n",
+	);
+});
+
+/**
+ * claim: issue-150-EXT-1/1a/unknown-option-before-store-access
+ * claim text: an unknown list option is usage exit 2 before store access
+ * scenario: Scenario: Unknown list option is rejected before store access
+ *   Given a storeDir that does not exist
+ *   When mailbox list receives an unknown option
+ *   Then usage exit 2 is returned
+ *   And the store directory is not created or accessed
+ */
+test("Unknown list option is rejected before store access", () => {
+	const dir = path.join(makeDir(), "missing");
+	const err = runExpectFailure(dir, "list", "--bogus", "value");
+	assert.equal(err.status, 2);
+	assert.match(err.stderr, /unknown option --bogus for command "list"/);
+	assert.equal(fs.existsSync(dir), false);
+});
+
+/**
+ * claim: issue-150-EXT-2a/2a/missing-store-directory
+ * claim text: a missing store directory returns an empty successful result
+ * scenario: Scenario: Missing store directory returns empty success
+ *   Given a storeDir that does not exist
+ *   When the shared list operation is called
+ *   Then an empty successful result is returned
+ */
+test("Missing store directory returns an empty shared result", async () => {
+	const dir = path.join(makeDir(), "missing");
+	assert.deepEqual(await sharedList(dir), { records: [], warnings: [] });
+	assert.equal(fs.existsSync(dir), false);
+});
+
+/**
+ * claim: issue-150-EXT-2c/2c/other-enumeration-failure
+ * claim text: another enumeration failure returns a rejected-class error
+ * scenario: Scenario: Other enumeration failures are rejected class
+ *   Given a storeDir that exists but cannot be enumerated
+ *   When the shared list operation is called
+ *   Then a rejected-class error is returned
+ */
+test("Other enumeration failures are rejected class", async () => {
+	const file = path.join(makeDir(), "not-a-directory");
+	fs.writeFileSync(file, "not a directory");
+	await assert.rejects(sharedList(file), (err) => {
+		assert.equal(err.exit, 3);
+		assert.match(err.message, /cannot read store directory/);
+		return true;
+	});
 });
 
 /**
