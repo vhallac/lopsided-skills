@@ -323,88 +323,101 @@ function sleep(ms) {
 }
 
 async function runListProcess(dir, { shared = false } = {}) {
-  const args = shared
-    ? [
-        "--input-type=module",
-        "-e",
-        `
+	const args = shared
+		? [
+				"--input-type=module",
+				"-e",
+				`
           import { list } from ${JSON.stringify(new URL("../lib/list.mjs", import.meta.url).href)};
           const result = await list(process.env.MAILBOX_DIR);
           process.stdout.write(JSON.stringify(result));
         `,
-      ]
-    : [CLI, "list"];
-  try {
-    const { stdout, stderr } = await execFileP(process.execPath, args, {
-      env: { ...process.env, MAILBOX_DIR: dir },
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    return { code: 0, stdout, stderr };
-  } catch (err) {
-    return {
-      code: typeof err.code === "number" ? err.code : 1,
-      stdout: err.stdout ?? "",
-      stderr: err.stderr ?? "",
-    };
-  }
+			]
+		: [CLI, "list"];
+	try {
+		const { stdout, stderr } = await execFileP(process.execPath, args, {
+			env: { ...process.env, MAILBOX_DIR: dir },
+			encoding: "utf8",
+			timeout: 5000,
+		});
+		return { code: 0, stdout, stderr };
+	} catch (err) {
+		return {
+			code: typeof err.code === "number" ? err.code : 1,
+			stdout: err.stdout ?? "",
+			stderr: err.stderr ?? "",
+		};
+	}
 }
 
 async function withRenameGate(dir, requestId, args, scenario) {
-  const gateDir = makeDir();
-  const child = spawn(process.execPath, [
-    "--import",
-    new URL("./rename-gate.mjs", import.meta.url).pathname,
-    CLI,
-    ...args,
-  ], {
-    env: {
-      ...process.env,
-      MAILBOX_DIR: dir,
-      MAILBOX_TEST_RENAME_GATE_DIR: gateDir,
-      MAILBOX_TEST_RENAME_GATE_ID: requestId,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const closed = new Promise((resolve) => {
-    child.on("error", (error) => resolve({
-      code: 1,
-      signal: null,
-      stdout,
-      stderr: `${stderr}\n${error.message}`,
-    }));
-    child.on("close", (code, signal) => resolve({ code, signal, stdout, stderr }));
-  });
-  const release = async () => {
-    fs.writeFileSync(path.join(gateDir, "release"), "release");
-    const result = await closed;
-    assert.equal(result.code, 0, `writer failed: ${result.stderr}`);
-  };
-  try {
-    const paused = path.join(gateDir, "paused");
-    const deadline = Date.now() + 5000;
-    while (!fs.existsSync(paused)) {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(`writer exited before rename gate: ${stderr}`);
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`writer did not reach rename gate: ${stderr}`);
-      }
-      await sleep(10);
-    }
-    await scenario(release);
-  } finally {
-    fs.writeFileSync(path.join(gateDir, "release"), "release");
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    await closed;
-    fs.rmSync(gateDir, { recursive: true, force: true });
-  }
+	const gateDir = makeDir();
+	const child = spawn(
+		process.execPath,
+		[
+			"--import",
+			new URL("./rename-gate.mjs", import.meta.url).pathname,
+			CLI,
+			...args,
+		],
+		{
+			env: {
+				...process.env,
+				MAILBOX_DIR: dir,
+				MAILBOX_TEST_RENAME_GATE_DIR: gateDir,
+				MAILBOX_TEST_RENAME_GATE_ID: requestId,
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		},
+	);
+	let stdout = "";
+	let stderr = "";
+	child.stdout.setEncoding("utf8");
+	child.stderr.setEncoding("utf8");
+	child.stdout.on("data", (chunk) => {
+		stdout += chunk;
+	});
+	child.stderr.on("data", (chunk) => {
+		stderr += chunk;
+	});
+	const closed = new Promise((resolve) => {
+		child.on("error", (error) =>
+			resolve({
+				code: 1,
+				signal: null,
+				stdout,
+				stderr: `${stderr}\n${error.message}`,
+			}),
+		);
+		child.on("close", (code, signal) =>
+			resolve({ code, signal, stdout, stderr }),
+		);
+	});
+	const release = async () => {
+		fs.writeFileSync(path.join(gateDir, "release"), "release");
+		const result = await closed;
+		assert.equal(result.code, 0, `writer failed: ${result.stderr}`);
+	};
+	try {
+		const paused = path.join(gateDir, "paused");
+		const deadline = Date.now() + 5000;
+		while (!fs.existsSync(paused)) {
+			if (child.exitCode !== null || child.signalCode !== null) {
+				throw new Error(`writer exited before rename gate: ${stderr}`);
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(`writer did not reach rename gate: ${stderr}`);
+			}
+			await sleep(10);
+		}
+		await scenario(release);
+	} finally {
+		fs.writeFileSync(path.join(gateDir, "release"), "release");
+		if (child.exitCode === null && child.signalCode === null)
+			child.kill("SIGKILL");
+		await closed;
+		fs.rmSync(gateDir, { recursive: true, force: true });
+	}
 }
 
 // --- R2.F1: concurrency (real concurrent processes) ---
@@ -1834,39 +1847,66 @@ test("R1.F3 regression: corrupt store file does not wedge discovery or crash the
 //   And temporary entries are neither returned nor warned about
 //   And the released writer leaves a complete final record
 test("R1.F3: real-process list during atomic replacement returns only complete live records", async () => {
-  const dir = makeDir();
-  run(dir, "register", "--id", "r1", "--requester", "q1", "--worker", "w1", "--instruction", "i");
-  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+	const dir = makeDir();
+	run(
+		dir,
+		"register",
+		"--id",
+		"r1",
+		"--requester",
+		"q1",
+		"--worker",
+		"w1",
+		"--instruction",
+		"i",
+	);
+	const before = JSON.parse(run(dir, "show", "--id", "r1"));
 
-  await withRenameGate(dir, "r1", ["dispatch", "--id", "r1"], async (release) => {
-    const temporary = fs.readdirSync(dir).find((name) => name.startsWith("r1.json.tmp."));
-    assert.ok(temporary, "writer did not stage a temporary record");
-    const [cli, shared] = await Promise.all([
-      runListProcess(dir),
-      runListProcess(dir, { shared: true }),
-    ]);
-    assertWithinVocabulary(cli.code, "CLI list during atomic replacement");
-    assertWithinVocabulary(shared.code, "shared list during atomic replacement");
-    assert.equal(cli.code, 0, cli.stderr);
-    assert.equal(shared.code, 0, shared.stderr);
-    assert.equal(cli.stdout, "r1\tpending\tno-outcome\n");
-    assert.equal(cli.stderr, "");
-    assert.equal(shared.stderr, "");
-    // The temp file exists, but only the complete old live record is visible.
-    assert.deepEqual(JSON.parse(shared.stdout), { records: [before], warnings: [] });
+	await withRenameGate(
+		dir,
+		"r1",
+		["dispatch", "--id", "r1"],
+		async (release) => {
+			const temporary = fs
+				.readdirSync(dir)
+				.find((name) => name.startsWith("r1.json.tmp."));
+			assert.ok(temporary, "writer did not stage a temporary record");
+			const [cli, shared] = await Promise.all([
+				runListProcess(dir),
+				runListProcess(dir, { shared: true }),
+			]);
+			assertWithinVocabulary(cli.code, "CLI list during atomic replacement");
+			assertWithinVocabulary(
+				shared.code,
+				"shared list during atomic replacement",
+			);
+			assert.equal(cli.code, 0, cli.stderr);
+			assert.equal(shared.code, 0, shared.stderr);
+			assert.equal(cli.stdout, "r1\tpending\tno-outcome\n");
+			assert.equal(cli.stderr, "");
+			assert.equal(shared.stderr, "");
+			// The temp file exists, but only the complete old live record is visible.
+			assert.deepEqual(JSON.parse(shared.stdout), {
+				records: [before],
+				warnings: [],
+			});
 
-    await release();
-    const final = JSON.parse(run(dir, "show", "--id", "r1"));
-    assert.equal(final.requestId, "r1");
-    assert.equal(final.state, "dispatched");
-    assert.equal(final.instruction, "i");
-    assert.equal(final.registeredAt, before.registeredAt);
-    assert.equal(typeof final.dispatchedAt, "string");
-    assert.deepEqual(final.reply, null);
-    const after = await runListProcess(dir, { shared: true });
-    assert.equal(after.code, 0, after.stderr);
-    assert.deepEqual(JSON.parse(after.stdout), { records: [final], warnings: [] });
-  });
+			await release();
+			const final = JSON.parse(run(dir, "show", "--id", "r1"));
+			assert.equal(final.requestId, "r1");
+			assert.equal(final.state, "dispatched");
+			assert.equal(final.instruction, "i");
+			assert.equal(final.registeredAt, before.registeredAt);
+			assert.equal(typeof final.dispatchedAt, "string");
+			assert.deepEqual(final.reply, null);
+			const after = await runListProcess(dir, { shared: true });
+			assert.equal(after.code, 0, after.stderr);
+			assert.deepEqual(JSON.parse(after.stdout), {
+				records: [final],
+				warnings: [],
+			});
+		},
+	);
 });
 
 // claim: pr-151-review-r1-EXT-3/PR151:R1.F3/r1_f3_archiving
@@ -1878,57 +1918,98 @@ test("R1.F3: real-process list during atomic replacement returns only complete l
 //   And neither temporary nor archived entries are returned as live records or warned about
 //   And the released writer leaves one complete new live record
 test("R1.F3: real-process list during archiving ignores temporary and archived entries", async () => {
-  const dir = makeDir();
-  run(dir, "register", "--id", "r1", "--requester", "q1", "--worker", "w1", "--instruction", "old");
-  run(dir, "cancel", "--id", "r1");
-  const before = JSON.parse(run(dir, "show", "--id", "r1"));
+	const dir = makeDir();
+	run(
+		dir,
+		"register",
+		"--id",
+		"r1",
+		"--requester",
+		"q1",
+		"--worker",
+		"w1",
+		"--instruction",
+		"old",
+	);
+	run(dir, "cancel", "--id", "r1");
+	const before = JSON.parse(run(dir, "show", "--id", "r1"));
 
-  await withRenameGate(dir, "r1", [
-    "register", "--id", "r1", "--requester", "q2", "--worker", "w2", "--instruction", "new",
-  ], async (release) => {
-    const names = fs.readdirSync(dir);
-    const archive = names.find((name) => /^r1\.cancelled\..+\.json$/.test(name));
-    const temporary = names.find((name) => name.startsWith("r1.json.tmp."));
-    assert.ok(archive, "re-registration did not archive the cancelled record");
-    assert.ok(temporary, "writer did not stage a temporary replacement");
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, archive), "utf8")), before);
+	await withRenameGate(
+		dir,
+		"r1",
+		[
+			"register",
+			"--id",
+			"r1",
+			"--requester",
+			"q2",
+			"--worker",
+			"w2",
+			"--instruction",
+			"new",
+		],
+		async (release) => {
+			const names = fs.readdirSync(dir);
+			const archive = names.find((name) =>
+				/^r1\.cancelled\..+\.json$/.test(name),
+			);
+			const temporary = names.find((name) => name.startsWith("r1.json.tmp."));
+			assert.ok(
+				archive,
+				"re-registration did not archive the cancelled record",
+			);
+			assert.ok(temporary, "writer did not stage a temporary replacement");
+			assert.deepEqual(
+				JSON.parse(fs.readFileSync(path.join(dir, archive), "utf8")),
+				before,
+			);
 
-    const [cli, shared] = await Promise.all([
-      runListProcess(dir),
-      runListProcess(dir, { shared: true }),
-    ]);
-    assertWithinVocabulary(cli.code, "CLI list during archiving");
-    assertWithinVocabulary(shared.code, "shared list during archiving");
-    assert.equal(cli.code, 0, cli.stderr);
-    assert.equal(shared.code, 0, shared.stderr);
-    assert.equal(cli.stdout, "");
-    assert.equal(cli.stderr, "");
-    assert.equal(shared.stderr, "");
-    // Both the staged temp file and the cancelled archive stay invisible.
-    assert.deepEqual(JSON.parse(shared.stdout), { records: [], warnings: [] });
+			const [cli, shared] = await Promise.all([
+				runListProcess(dir),
+				runListProcess(dir, { shared: true }),
+			]);
+			assertWithinVocabulary(cli.code, "CLI list during archiving");
+			assertWithinVocabulary(shared.code, "shared list during archiving");
+			assert.equal(cli.code, 0, cli.stderr);
+			assert.equal(shared.code, 0, shared.stderr);
+			assert.equal(cli.stdout, "");
+			assert.equal(cli.stderr, "");
+			assert.equal(shared.stderr, "");
+			// Both the staged temp file and the cancelled archive stay invisible.
+			assert.deepEqual(JSON.parse(shared.stdout), {
+				records: [],
+				warnings: [],
+			});
 
-    await release();
-    const final = JSON.parse(run(dir, "show", "--id", "r1"));
-    assert.equal(final.requestId, "r1");
-    assert.equal(final.requester, "q2");
-    assert.equal(final.worker, "w2");
-    assert.equal(final.instruction, "new");
-    assert.equal(final.state, "pending");
-    assert.deepEqual(final.reply, null);
-    assert.equal(final.delivered, false);
-    assert.ok(Array.isArray(final.deliveryAttempts));
-    const [afterCli, afterShared] = await Promise.all([
-      runListProcess(dir),
-      runListProcess(dir, { shared: true }),
-    ]);
-    assert.equal(afterCli.code, 0, afterCli.stderr);
-    assert.equal(afterShared.code, 0, afterShared.stderr);
-    assert.equal(afterCli.stdout, "r1\tpending\tno-outcome\n");
-    assert.equal(afterCli.stderr, "");
-    assert.equal(afterShared.stderr, "");
-    assert.deepEqual(JSON.parse(afterShared.stdout), { records: [final], warnings: [] });
-    assert.ok(fs.readdirSync(dir).includes(archive), "archive should remain inspectable");
-  });
+			await release();
+			const final = JSON.parse(run(dir, "show", "--id", "r1"));
+			assert.equal(final.requestId, "r1");
+			assert.equal(final.requester, "q2");
+			assert.equal(final.worker, "w2");
+			assert.equal(final.instruction, "new");
+			assert.equal(final.state, "pending");
+			assert.deepEqual(final.reply, null);
+			assert.equal(final.delivered, false);
+			assert.ok(Array.isArray(final.deliveryAttempts));
+			const [afterCli, afterShared] = await Promise.all([
+				runListProcess(dir),
+				runListProcess(dir, { shared: true }),
+			]);
+			assert.equal(afterCli.code, 0, afterCli.stderr);
+			assert.equal(afterShared.code, 0, afterShared.stderr);
+			assert.equal(afterCli.stdout, "r1\tpending\tno-outcome\n");
+			assert.equal(afterCli.stderr, "");
+			assert.equal(afterShared.stderr, "");
+			assert.deepEqual(JSON.parse(afterShared.stdout), {
+				records: [final],
+				warnings: [],
+			});
+			assert.ok(
+				fs.readdirSync(dir).includes(archive),
+				"archive should remain inspectable",
+			);
+		},
+	);
 });
 
 test("store persists across CLI invocations (same store, fresh process)", () => {
@@ -2154,11 +2235,43 @@ test("R1.F1: CLI list delegates to the shared operation with resolved configurat
  *   And the store directory is not created or accessed
  */
 test("Unknown list option is rejected before store access", () => {
-	const dir = path.join(makeDir(), "missing");
-	const err = runExpectFailure(dir, "list", "--bogus", "value");
+	const root = makeDir();
+	const dir = path.join(root, "missing");
+	const marker = path.join(root, "unknown-option-access");
+	let err;
+	try {
+		execFileSync(
+			process.execPath,
+			[
+				"--import",
+				new URL("./access-trap.mjs", import.meta.url).pathname,
+				CLI,
+				"list",
+				"--bogus",
+				"value",
+			],
+			{
+				env: {
+					...process.env,
+					MAILBOX_DIR: dir,
+					MAILBOX_TEST_STORE_DIR: dir,
+					MAILBOX_TEST_ACCESS_MARKER: marker,
+				},
+				encoding: "utf8",
+			},
+		);
+	} catch (error) {
+		err = error;
+	}
+	assert.ok(err, "expected unknown option to fail");
 	assert.equal(err.status, 2);
 	assert.match(err.stderr, /unknown option --bogus for command "list"/);
 	assert.equal(fs.existsSync(dir), false);
+	assert.equal(
+		fs.existsSync(marker),
+		false,
+		`store access marker exists: ${marker}`,
+	);
 });
 
 /**
