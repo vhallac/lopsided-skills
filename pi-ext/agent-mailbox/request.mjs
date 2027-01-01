@@ -30,55 +30,57 @@ export const MAILBOX_CHILD_TIMEOUT_MS = 30_000;
  * the ordinary per-invocation timeout for long-lived watch children.
  */
 export function runMailbox({
-  mailboxDir,
-  args,
-  nodePath = process.execPath,
-  cliPath = MAILBOX_CLI,
-  timeoutMs = MAILBOX_CHILD_TIMEOUT_MS,
-  signal,
+	mailboxDir,
+	args,
+	nodePath = process.execPath,
+	cliPath = MAILBOX_CLI,
+	timeoutMs = MAILBOX_CHILD_TIMEOUT_MS,
+	signal,
 }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(nodePath, [cliPath, ...args], {
-      env: { ...process.env, MAILBOX_DIR: mailboxDir },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    let timer = null;
-    let onAbort;
-    const finish = (fn, value) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-      fn(value);
-    };
-    onAbort = () => child.kill("SIGKILL");
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener("abort", onAbort, { once: true });
-    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-      timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        const err = new RequestError(
-          `mailbox ${args[0]} timed out after ${timeoutMs}ms; the child process was killed`,
-        );
-        err.timedOut = true;
-        finish(reject, err);
-      }, timeoutMs);
-    }
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
-    child.on("error", (err) => finish(reject, err));
-    child.on("close", (code) => finish(resolve, { code, stdout, stderr }));
-  });
+	return new Promise((resolve, reject) => {
+		const child = spawn(nodePath, [cliPath, ...args], {
+			env: { ...process.env, MAILBOX_DIR: mailboxDir },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		let timer = null;
+		let onAbort;
+		const finish = (fn, value) => {
+			if (settled) return;
+			settled = true;
+			if (timer) clearTimeout(timer);
+			if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+			fn(value);
+		};
+		onAbort = () => child.kill("SIGKILL");
+		if (signal?.aborted) onAbort();
+		else signal?.addEventListener("abort", onAbort, { once: true });
+		if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+			timer = setTimeout(() => {
+				child.kill("SIGKILL");
+				const err = new RequestError(
+					`mailbox ${args[0]} timed out after ${timeoutMs}ms; the child process was killed`,
+				);
+				err.timedOut = true;
+				finish(reject, err);
+			}, timeoutMs);
+		}
+		child.stdout.on("data", (d) => (stdout += d));
+		child.stderr.on("data", (d) => (stderr += d));
+		child.on("error", (err) => finish(reject, err));
+		child.on("close", (code) => finish(resolve, { code, stdout, stderr }));
+	});
 }
 
 function requireOk(step, result) {
-  if (result.code !== 0) {
-    const detail = (result.stderr || result.stdout).trim();
-    throw new RequestError(`mailbox ${step} failed (exit ${result.code}): ${detail}`);
-  }
+	if (result.code !== 0) {
+		const detail = (result.stderr || result.stdout).trim();
+		throw new RequestError(
+			`mailbox ${step} failed (exit ${result.code}): ${detail}`,
+		);
+	}
 }
 
 /**
@@ -93,45 +95,56 @@ function requireOk(step, result) {
  * into the mailbox record.
  */
 export async function dispatchRequest({
-  mailboxDir,
-  worker,
-  instruction,
-  requesterIdentity,
-  runMailbox: runMailboxImpl = runMailbox,
-  idFactory = () => `req-${randomUUID()}`,
+	mailboxDir,
+	worker,
+	instruction,
+	requesterIdentity,
+	runMailbox: runMailboxImpl = runMailbox,
+	idFactory = () => `req-${randomUUID()}`,
 }) {
-  if (!mailboxDir) throw new RequestError("mailboxDir required");
-  if (!worker || typeof worker !== "string") throw new RequestError("worker (pane name) is required");
-  if (!instruction || typeof instruction !== "string") throw new RequestError("instruction is required");
-  if (!requesterIdentity) {
-    throw new RequestError("requesterIdentity required (requester session identity or explicit fallback)");
-  }
+	if (!mailboxDir) throw new RequestError("mailboxDir required");
+	if (!worker || typeof worker !== "string")
+		throw new RequestError("worker (pane name) is required");
+	if (!instruction || typeof instruction !== "string")
+		throw new RequestError("instruction is required");
+	if (!requesterIdentity) {
+		throw new RequestError(
+			"requesterIdentity required (requester session identity or explicit fallback)",
+		);
+	}
 
-  const binding = await resolvePane({ mailboxDir, paneName: worker });
-  if (!binding?.sessionId) {
-    // EXT-1a: unknown/unreachable worker — fail before any store mutation.
-    throw new RequestError(`unknown worker pane "${worker}": no session identity is bound for this pane; the agent must run in a pane that has started (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID set) before it can be addressed`);
-  }
-  const run = (args) => runMailboxImpl({ mailboxDir, args });
-  const requestId = idFactory();
+	const binding = await resolvePane({ mailboxDir, paneName: worker });
+	if (!binding?.sessionId) {
+		// EXT-1a: unknown/unreachable worker — fail before any store mutation.
+		throw new RequestError(
+			`unknown worker pane "${worker}": no session identity is bound for this pane; the agent must run in a pane that has started (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID set) before it can be addressed`,
+		);
+	}
+	const run = (args) => runMailboxImpl({ mailboxDir, args });
+	const requestId = idFactory();
 
-  const registered = await run([
-    "register", "--id", requestId,
-    "--requester", requesterIdentity,
-    "--worker", binding.sessionId,
-    "--instruction", instruction,
-  ]);
-  requireOk("register", registered);
+	const registered = await run([
+		"register",
+		"--id",
+		requestId,
+		"--requester",
+		requesterIdentity,
+		"--worker",
+		binding.sessionId,
+		"--instruction",
+		instruction,
+	]);
+	requireOk("register", registered);
 
-  try {
-    const dispatched = await run(["dispatch", "--id", requestId]);
-    requireOk("dispatch", dispatched);
-  } catch (err) {
-    // No half-dispatch: the register must not survive a failed dispatch.
-    // Cancel is terminal (decision 014), so the orphan expectation is closed.
-    await run(["cancel", "--id", requestId]);
-    throw err;
-  }
+	try {
+		const dispatched = await run(["dispatch", "--id", requestId]);
+		requireOk("dispatch", dispatched);
+	} catch (err) {
+		// No half-dispatch: the register must not survive a failed dispatch.
+		// Cancel is terminal (decision 014), so the orphan expectation is closed.
+		await run(["cancel", "--id", requestId]);
+		throw err;
+	}
 
-  return { requestId, worker: binding.sessionId };
+	return { requestId, worker: binding.sessionId };
 }

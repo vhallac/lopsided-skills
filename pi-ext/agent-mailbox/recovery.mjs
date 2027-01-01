@@ -24,16 +24,17 @@ const activeWaits = new Map();
  * the same requestId overwrite the previous entry (last wait wins).
  */
 export function registerActiveWait(requestId, controller) {
-  if (!requestId || typeof requestId !== "string") throw new TypeError("requestId required");
-  if (!controller || typeof controller.abort !== "function") {
-    throw new TypeError("AbortController required");
-  }
-  activeWaits.set(requestId, controller);
+	if (!requestId || typeof requestId !== "string")
+		throw new TypeError("requestId required");
+	if (!controller || typeof controller.abort !== "function") {
+		throw new TypeError("AbortController required");
+	}
+	activeWaits.set(requestId, controller);
 }
 
 /** Unregister a wait (called when the wait finishes for any reason). */
 export function unregisterActiveWait(requestId, controller) {
-  if (activeWaits.get(requestId) === controller) activeWaits.delete(requestId);
+	if (activeWaits.get(requestId) === controller) activeWaits.delete(requestId);
 }
 
 /**
@@ -47,11 +48,11 @@ export function unregisterActiveWait(requestId, controller) {
  * { cancelled: false, hadActiveWait: false } when nothing was blocked.
  */
 export function cancelWait(requestId) {
-  const controller = activeWaits.get(requestId);
-  if (!controller) return { cancelled: false, hadActiveWait: false };
-  controller.abort();
-  activeWaits.delete(requestId);
-  return { cancelled: true, hadActiveWait: true };
+	const controller = activeWaits.get(requestId);
+	if (!controller) return { cancelled: false, hadActiveWait: false };
+	controller.abort();
+	activeWaits.delete(requestId);
+	return { cancelled: true, hadActiveWait: true };
 }
 
 /**
@@ -61,45 +62,51 @@ export function cancelWait(requestId) {
  * requester, worker }].
  */
 export async function listRecoverable({
-  mailboxDir,
-  pendingOnly = false,
-  runMailbox: runMailboxImpl = defaultRunMailbox,
+	mailboxDir,
+	pendingOnly = false,
+	runMailbox: runMailboxImpl = defaultRunMailbox,
 } = {}) {
-  if (!mailboxDir) throw new TypeError("mailboxDir required");
-  const listed = await runMailboxImpl({
-    mailboxDir,
-    args: pendingOnly ? ["list", "--pending"] : ["list"],
-  });
-  if (listed.code !== 0) {
-    throw new TypeError(`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`);
-  }
-  const ids = listed.stdout
-    .split("\n")
-    .map((line) => line.split("\t")[0].trim())
-    .filter(Boolean);
-  const records = [];
-  for (const requestId of ids) {
-    const shown = await runMailboxImpl({ mailboxDir, args: ["show", "--id", requestId] });
-    if (shown.code !== 0) continue;
-    let record;
-    try {
-      record = JSON.parse(shown.stdout);
-    } catch {
-      continue;
-    }
-    if (pendingOnly && (record.state === "cancelled" || record.delivered)) continue;
-    records.push({
-      requestId,
-      state: record.state,
-      hasReply: Boolean(record.reply),
-      delivered: record.delivered === true,
-      paused: record.paused === true,
-      requester: record.requester,
-      worker: record.worker,
-      replyStatus: record.reply?.status ?? null,
-    });
-  }
-  return records;
+	if (!mailboxDir) throw new TypeError("mailboxDir required");
+	const listed = await runMailboxImpl({
+		mailboxDir,
+		args: pendingOnly ? ["list", "--pending"] : ["list"],
+	});
+	if (listed.code !== 0) {
+		throw new TypeError(
+			`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`,
+		);
+	}
+	const ids = listed.stdout
+		.split("\n")
+		.map((line) => line.split("\t")[0].trim())
+		.filter(Boolean);
+	const records = [];
+	for (const requestId of ids) {
+		const shown = await runMailboxImpl({
+			mailboxDir,
+			args: ["show", "--id", requestId],
+		});
+		if (shown.code !== 0) continue;
+		let record;
+		try {
+			record = JSON.parse(shown.stdout);
+		} catch {
+			continue;
+		}
+		if (pendingOnly && (record.state === "cancelled" || record.delivered))
+			continue;
+		records.push({
+			requestId,
+			state: record.state,
+			hasReply: Boolean(record.reply),
+			delivered: record.delivered === true,
+			paused: record.paused === true,
+			requester: record.requester,
+			worker: record.worker,
+			replyStatus: record.reply?.status ?? null,
+		});
+	}
+	return records;
 }
 
 /**
@@ -110,18 +117,24 @@ export async function listRecoverable({
  * already-paused request is a mailbox-side no-op. Returns { message }.
  */
 export async function pauseDelivery({
-  mailboxDir,
-  requestId,
-  runMailbox: runMailboxImpl = defaultRunMailbox,
+	mailboxDir,
+	requestId,
+	runMailbox: runMailboxImpl = defaultRunMailbox,
 } = {}) {
-  if (!mailboxDir) throw new TypeError("mailboxDir required");
-  if (!requestId || typeof requestId !== "string") throw new TypeError("requestId required");
-  const result = await runMailboxImpl({ mailboxDir, args: ["pause", "--id", requestId] });
-  const message = (result.stdout || result.stderr).trim();
-  if (result.code !== 0) {
-    throw new TypeError(`mailbox pause failed (exit ${result.code}): ${message}`);
-  }
-  return { message };
+	if (!mailboxDir) throw new TypeError("mailboxDir required");
+	if (!requestId || typeof requestId !== "string")
+		throw new TypeError("requestId required");
+	const result = await runMailboxImpl({
+		mailboxDir,
+		args: ["pause", "--id", requestId],
+	});
+	const message = (result.stdout || result.stderr).trim();
+	if (result.code !== 0) {
+		throw new TypeError(
+			`mailbox pause failed (exit ${result.code}): ${message}`,
+		);
+	}
+	return { message };
 }
 
 /**
@@ -130,16 +143,22 @@ export async function pauseDelivery({
  * Returns { message }.
  */
 export async function resumeDelivery({
-  mailboxDir,
-  requestId,
-  runMailbox: runMailboxImpl = defaultRunMailbox,
+	mailboxDir,
+	requestId,
+	runMailbox: runMailboxImpl = defaultRunMailbox,
 } = {}) {
-  if (!mailboxDir) throw new TypeError("mailboxDir required");
-  if (!requestId || typeof requestId !== "string") throw new TypeError("requestId required");
-  const result = await runMailboxImpl({ mailboxDir, args: ["resume", "--id", requestId] });
-  const message = (result.stdout || result.stderr).trim();
-  if (result.code !== 0) {
-    throw new TypeError(`mailbox resume failed (exit ${result.code}): ${message}`);
-  }
-  return { message };
+	if (!mailboxDir) throw new TypeError("mailboxDir required");
+	if (!requestId || typeof requestId !== "string")
+		throw new TypeError("requestId required");
+	const result = await runMailboxImpl({
+		mailboxDir,
+		args: ["resume", "--id", requestId],
+	});
+	const message = (result.stdout || result.stderr).trim();
+	if (result.code !== 0) {
+		throw new TypeError(
+			`mailbox resume failed (exit ${result.code}): ${message}`,
+		);
+	}
+	return { message };
 }

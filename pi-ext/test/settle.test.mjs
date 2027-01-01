@@ -14,20 +14,27 @@ import { join } from "node:path";
 import { bindPane } from "../agent-mailbox/identity.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
-import { settlePendingOnShutdown, STOPPED_REPORT } from "../agent-mailbox/settle.mjs";
+import {
+	settlePendingOnShutdown,
+	STOPPED_REPORT,
+} from "../agent-mailbox/settle.mjs";
 import { waitForOutcome } from "../agent-mailbox/wait.mjs";
 import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 
 async function setup() {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-"));
-  await bindPane({ mailboxDir, paneName: "worker-b", sessionId: "sess-worker-b" });
-  const { requestId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-b",
-    instruction: "run the acceptance checks",
-    requesterIdentity: "sess-requester-a",
-  });
-  return { mailboxDir, requestId };
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-"));
+	await bindPane({
+		mailboxDir,
+		paneName: "worker-b",
+		sessionId: "sess-worker-b",
+	});
+	const { requestId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-b",
+		instruction: "run the acceptance checks",
+		requesterIdentity: "sess-requester-a",
+	});
+	return { mailboxDir, requestId };
 }
 
 /**
@@ -41,125 +48,142 @@ async function setup() {
  *     And the outcome status is not DONE
  */
 test("EXT-3/EXT-3a: worker settle without reply resolves the pending wait with 'stopped without a result', never DONE", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  // The worker pane's session ends without agent_reply; its extension sweeps
-  // the mailbox on session_shutdown.
-  const { settled } = await settlePendingOnShutdown({
-    mailboxDir,
-    workerPane: "worker-b",
-  });
-  assert.deepEqual(settled, [requestId]);
+	// The worker pane's session ends without agent_reply; its extension sweeps
+	// the mailbox on session_shutdown.
+	const { settled } = await settlePendingOnShutdown({
+		mailboxDir,
+		workerPane: "worker-b",
+	});
+	assert.deepEqual(settled, [requestId]);
 
-  // A waits afterwards: the outcome is persisted, explicit, and not DONE.
-  const result = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-  });
-  assert.equal(result.status, "outcome");
-  assert.equal(result.reply.status, "FAILED");
-  assert.notEqual(result.reply.status, "DONE");
-  assert.match(result.reply.report, /stopped without a result/);
+	// A waits afterwards: the outcome is persisted, explicit, and not DONE.
+	const result = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+	});
+	assert.equal(result.status, "outcome");
+	assert.equal(result.reply.status, "FAILED");
+	assert.notEqual(result.reply.status, "DONE");
+	assert.match(result.reply.report, /stopped without a result/);
 });
 
 test("EXT-3/EXT-3a: a wait already blocked when the worker settles resolves on the settle sweep", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  // A is blocked in the watcher when B's session shuts down mid-wait.
-  const waitPromise = waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-    blockUntilReplyImpl: async () => {
-      await settlePendingOnShutdown({ mailboxDir, workerPane: "worker-b" });
-      return { code: 0, stdout: "", stderr: "" };
-    },
-  });
-  const result = await waitPromise;
-  assert.equal(result.status, "outcome");
-  assert.equal(result.reply.status, "FAILED");
-  assert.match(result.reply.report, /stopped without a result/);
+	// A is blocked in the watcher when B's session shuts down mid-wait.
+	const waitPromise = waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+		blockUntilReplyImpl: async () => {
+			await settlePendingOnShutdown({ mailboxDir, workerPane: "worker-b" });
+			return { code: 0, stdout: "", stderr: "" };
+		},
+	});
+	const result = await waitPromise;
+	assert.equal(result.status, "outcome");
+	assert.equal(result.reply.status, "FAILED");
+	assert.match(result.reply.report, /stopped without a result/);
 });
 
 test("EXT-3/EXT-3a: a queued follow-up delivery surfaces the stopped-without-result outcome", async () => {
-  const { mailboxDir, requestId } = await setup();
-  await settlePendingOnShutdown({ mailboxDir, workerPane: "worker-b" });
+	const { mailboxDir, requestId } = await setup();
+	await settlePendingOnShutdown({ mailboxDir, workerPane: "worker-b" });
 
-  const sent = [];
-  const { delivered } = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message) => sent.push(message),
-  });
-  assert.equal(delivered.length, 1);
-  assert.equal(delivered[0].requestId, requestId);
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].customType, "agent-mailbox-delivery");
-  assert.match(sent[0].content, /stopped without a result/);
-  assert.match(sent[0].content, /FAILED/);
+	const sent = [];
+	const { delivered } = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push(message),
+	});
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0].requestId, requestId);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].customType, "agent-mailbox-delivery");
+	assert.match(sent[0].content, /stopped without a result/);
+	assert.match(sent[0].content, /FAILED/);
 });
 
 test("settle sweep touches only this worker's unreplied requests and is idempotent", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  // A second request, already replied DONE by the same worker.
-  const { requestId: repliedId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-b",
-    instruction: "already handled",
-    requesterIdentity: "sess-requester-a",
-  });
-  await replyOutcome({
-    mailboxDir,
-    requestId: repliedId,
-    status: "DONE",
-    report: "done earlier",
-    workerIdentity: "sess-worker-b",
-  });
+	// A second request, already replied DONE by the same worker.
+	const { requestId: repliedId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-b",
+		instruction: "already handled",
+		requesterIdentity: "sess-requester-a",
+	});
+	await replyOutcome({
+		mailboxDir,
+		requestId: repliedId,
+		status: "DONE",
+		report: "done earlier",
+		workerIdentity: "sess-worker-b",
+	});
 
-  // A third request owned by a different worker session.
-  await bindPane({ mailboxDir, paneName: "worker-c", sessionId: "sess-worker-c" });
-  const { requestId: otherId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-c",
-    instruction: "not mine",
-    requesterIdentity: "sess-requester-a",
-  });
+	// A third request owned by a different worker session.
+	await bindPane({
+		mailboxDir,
+		paneName: "worker-c",
+		sessionId: "sess-worker-c",
+	});
+	const { requestId: otherId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-c",
+		instruction: "not mine",
+		requesterIdentity: "sess-requester-a",
+	});
 
-  const { settled } = await settlePendingOnShutdown({
-    mailboxDir,
-    workerPane: "worker-b",
-  });
-  assert.deepEqual(settled, [requestId]);
+	const { settled } = await settlePendingOnShutdown({
+		mailboxDir,
+		workerPane: "worker-b",
+	});
+	assert.deepEqual(settled, [requestId]);
 
-  // Replied request keeps its DONE outcome; other worker's request untouched.
-  const shownReplied = JSON.parse(
-    (await runMailbox({ mailboxDir, args: ["show", "--id", repliedId] })).stdout,
-  );
-  assert.equal(shownReplied.reply.status, "DONE");
-  const shownOther = JSON.parse(
-    (await runMailbox({ mailboxDir, args: ["show", "--id", otherId] })).stdout,
-  );
-  assert.equal(shownOther.reply, null);
+	// Replied request keeps its DONE outcome; other worker's request untouched.
+	const shownReplied = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", repliedId] }))
+			.stdout,
+	);
+	assert.equal(shownReplied.reply.status, "DONE");
+	const shownOther = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", otherId] })).stdout,
+	);
+	assert.equal(shownOther.reply, null);
 
-  // Idempotent: a second sweep settles nothing new; the first outcome stands.
-  const second = await settlePendingOnShutdown({ mailboxDir, workerPane: "worker-b" });
-  assert.deepEqual(second.settled, []);
-  const shown = JSON.parse(
-    (await runMailbox({ mailboxDir, args: ["show", "--id", requestId] })).stdout,
-  );
-  assert.equal(shown.reply.report, STOPPED_REPORT);
+	// Idempotent: a second sweep settles nothing new; the first outcome stands.
+	const second = await settlePendingOnShutdown({
+		mailboxDir,
+		workerPane: "worker-b",
+	});
+	assert.deepEqual(second.settled, []);
+	const shown = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", requestId] }))
+			.stdout,
+	);
+	assert.equal(shown.reply.report, STOPPED_REPORT);
 });
 
 test("settle sweep with no bound identity or empty mailbox settles nothing", async () => {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-empty-"));
-  const none = await settlePendingOnShutdown({ mailboxDir, workerPane: "nobody" });
-  assert.deepEqual(none.settled, []);
-  const noDir = await settlePendingOnShutdown({ mailboxDir: "", workerPane: "worker-b" });
-  assert.deepEqual(noDir.settled, []);
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-settle-empty-"),
+	);
+	const none = await settlePendingOnShutdown({
+		mailboxDir,
+		workerPane: "nobody",
+	});
+	assert.deepEqual(none.settled, []);
+	const noDir = await settlePendingOnShutdown({
+		mailboxDir: "",
+		workerPane: "worker-b",
+	});
+	assert.deepEqual(noDir.settled, []);
 });
 
 /**
@@ -169,39 +193,44 @@ test("settle sweep with no bound identity or empty mailbox settles nothing", asy
  * remaining unreplied requests owned by this worker.
  */
 test("R1.F1: settle sweep skips cancelled records and still settles later unreplied requests", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  // A second owned request that gets cancelled before the sweep.
-  const { requestId: cancelledId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-b",
-    instruction: "cancelled before shutdown",
-    requesterIdentity: "sess-requester-a",
-  });
-  const cancel = await runMailbox({ mailboxDir, args: ["cancel", "--id", cancelledId] });
-  assert.equal(cancel.code, 0, `cancel should succeed: ${cancel.stderr}`);
+	// A second owned request that gets cancelled before the sweep.
+	const { requestId: cancelledId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-b",
+		instruction: "cancelled before shutdown",
+		requesterIdentity: "sess-requester-a",
+	});
+	const cancel = await runMailbox({
+		mailboxDir,
+		args: ["cancel", "--id", cancelledId],
+	});
+	assert.equal(cancel.code, 0, `cancel should succeed: ${cancel.stderr}`);
 
-  const { settled, skipped } = await settlePendingOnShutdown({
-    mailboxDir,
-    workerPane: "worker-b",
-  });
+	const { settled, skipped } = await settlePendingOnShutdown({
+		mailboxDir,
+		workerPane: "worker-b",
+	});
 
-  // The sweep did not abort: the later unreplied request is settled and the
-  // cancelled record is reported as skipped.
-  assert.deepEqual(settled, [requestId]);
-  assert.deepEqual(skipped, { cancelled: 1, failed: 0 });
+	// The sweep did not abort: the later unreplied request is settled and the
+	// cancelled record is reported as skipped.
+	assert.deepEqual(settled, [requestId]);
+	assert.deepEqual(skipped, { cancelled: 1, failed: 0 });
 
-  // The cancelled record stays terminal: no reply was forced onto it.
-  const shown = JSON.parse(
-    (await runMailbox({ mailboxDir, args: ["show", "--id", cancelledId] })).stdout,
-  );
-  assert.equal(shown.state, "cancelled");
-  assert.equal(shown.reply, null);
+	// The cancelled record stays terminal: no reply was forced onto it.
+	const shown = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", cancelledId] }))
+			.stdout,
+	);
+	assert.equal(shown.state, "cancelled");
+	assert.equal(shown.reply, null);
 
-  // The non-cancelled request got the stopped-without-result outcome.
-  const settledShown = JSON.parse(
-    (await runMailbox({ mailboxDir, args: ["show", "--id", requestId] })).stdout,
-  );
-  assert.equal(settledShown.reply.status, "FAILED");
-  assert.match(settledShown.reply.report, /stopped without a result/);
+	// The non-cancelled request got the stopped-without-result outcome.
+	const settledShown = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", requestId] }))
+			.stdout,
+	);
+	assert.equal(settledShown.reply.status, "FAILED");
+	assert.match(settledShown.reply.report, /stopped without a result/);
 });

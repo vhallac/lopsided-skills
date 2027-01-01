@@ -15,15 +15,19 @@ import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 import { replyOutcome, ReplyError } from "../agent-mailbox/reply.mjs";
 
 async function setup() {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-reply-"));
-  await bindPane({ mailboxDir, paneName: "worker-b", sessionId: "sess-worker-b" });
-  const { requestId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-b",
-    instruction: "run the acceptance checks",
-    requesterIdentity: "sess-requester-a",
-  });
-  return { mailboxDir, requestId };
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-reply-"));
+	await bindPane({
+		mailboxDir,
+		paneName: "worker-b",
+		sessionId: "sess-worker-b",
+	});
+	const { requestId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-b",
+		instruction: "run the acceptance checks",
+		requesterIdentity: "sess-requester-a",
+	});
+	return { mailboxDir, requestId };
 }
 
 /**
@@ -36,37 +40,45 @@ async function setup() {
  *     And A observes the structured outcome with that exact status
  */
 test("SC-3/3: worker reply persists a structured outcome matched to record.worker identity", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  const result = await replyOutcome({
-    mailboxDir,
-    requestId,
-    status: "DONE",
-    report: "checks pass, 17/17",
-    workerPane: "worker-b",
-  });
+	const result = await replyOutcome({
+		mailboxDir,
+		requestId,
+		status: "DONE",
+		report: "checks pass, 17/17",
+		workerPane: "worker-b",
+	});
 
-  assert.equal(result.requestId, requestId);
-  assert.equal(result.status, "DONE");
-  assert.equal(result.workerIdentity, "sess-worker-b");
+	assert.equal(result.requestId, requestId);
+	assert.equal(result.status, "DONE");
+	assert.equal(result.workerIdentity, "sess-worker-b");
 
-  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  assert.equal(show.code, 0);
-  assert.match(show.stdout, /DONE/);
-  assert.match(show.stdout, /checks pass, 17\/17/);
+	const show = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	assert.equal(show.code, 0);
+	assert.match(show.stdout, /DONE/);
+	assert.match(show.stdout, /checks pass, 17\/17/);
 
-  // Full vocabulary round-trips: each status persists exactly as submitted.
-  for (const [i, status] of ["NEEDS_INPUT", "BLOCKED", "FAILED"].entries()) {
-    const { requestId: rid } = await dispatchRequest({
-      mailboxDir,
-      worker: "worker-b",
-      instruction: `vocab-${i}`,
-      requesterIdentity: "sess-requester-a",
-    });
-    await replyOutcome({ mailboxDir, requestId: rid, status, workerPane: "worker-b" });
-    const show2 = await runMailbox({ mailboxDir, args: ["show", "--id", rid] });
-    assert.match(show2.stdout, new RegExp(`\\b${status}\\b`));
-  }
+	// Full vocabulary round-trips: each status persists exactly as submitted.
+	for (const [i, status] of ["NEEDS_INPUT", "BLOCKED", "FAILED"].entries()) {
+		const { requestId: rid } = await dispatchRequest({
+			mailboxDir,
+			worker: "worker-b",
+			instruction: `vocab-${i}`,
+			requesterIdentity: "sess-requester-a",
+		});
+		await replyOutcome({
+			mailboxDir,
+			requestId: rid,
+			status,
+			workerPane: "worker-b",
+		});
+		const show2 = await runMailbox({ mailboxDir, args: ["show", "--id", rid] });
+		assert.match(show2.stdout, new RegExp(`\\b${status}\\b`));
+	}
 });
 
 /**
@@ -79,27 +91,37 @@ test("SC-3/3: worker reply persists a structured outcome matched to record.worke
  *     rejection; the persisted outcome is unchanged
  */
 test("EXT-3b: reply from a mismatched worker identity surfaces the mailbox rejection", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  // A different pane with a different session identity tries to answer.
-  await bindPane({ mailboxDir, paneName: "impostor-c", sessionId: "sess-impostor-c" });
-  await assert.rejects(
-    replyOutcome({
-      mailboxDir,
-      requestId,
-      status: "DONE",
-      report: "forged",
-      workerPane: "impostor-c",
-    }),
-    (err) => err instanceof ReplyError && err.kind === "rejected" && /does not match/.test(err.message),
-  );
+	// A different pane with a different session identity tries to answer.
+	await bindPane({
+		mailboxDir,
+		paneName: "impostor-c",
+		sessionId: "sess-impostor-c",
+	});
+	await assert.rejects(
+		replyOutcome({
+			mailboxDir,
+			requestId,
+			status: "DONE",
+			report: "forged",
+			workerPane: "impostor-c",
+		}),
+		(err) =>
+			err instanceof ReplyError &&
+			err.kind === "rejected" &&
+			/does not match/.test(err.message),
+	);
 
-  // No outcome bound: reply stays null; the mailbox records the rejection
-  // as an attempt (its own semantics), not as an outcome.
-  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  assert.equal(show.code, 0);
-  assert.match(show.stdout, /"reply": null/);
-  assert.match(show.stdout, /sess-impostor-c/);
+	// No outcome bound: reply stays null; the mailbox records the rejection
+	// as an attempt (its own semantics), not as an outcome.
+	const show = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	assert.equal(show.code, 0);
+	assert.match(show.stdout, /"reply": null/);
+	assert.match(show.stdout, /sess-impostor-c/);
 });
 
 /**
@@ -111,17 +133,25 @@ test("EXT-3b: reply from a mismatched worker identity surfaces the mailbox rejec
  *     named, and nothing is persisted.
  */
 test("status outside the vocabulary is rejected with the vocabulary named", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  await assert.rejects(
-    replyOutcome({ mailboxDir, requestId, status: "done", workerPane: "worker-b" }),
-    (err) => err instanceof ReplyError && /vocabulary/.test(err.message),
-  );
+	await assert.rejects(
+		replyOutcome({
+			mailboxDir,
+			requestId,
+			status: "done",
+			workerPane: "worker-b",
+		}),
+		(err) => err instanceof ReplyError && /vocabulary/.test(err.message),
+	);
 
-  // No outcome bound: the record's reply stays null and nothing attempted.
-  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  assert.match(show.stdout, /"reply": null/);
-  assert.doesNotMatch(show.stdout, /"rejectedReplies": \[\s*\{/);
+	// No outcome bound: the record's reply stays null and nothing attempted.
+	const show = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	assert.match(show.stdout, /"reply": null/);
+	assert.doesNotMatch(show.stdout, /"rejectedReplies": \[\s*\{/);
 });
 
 /**
@@ -132,12 +162,17 @@ test("status outside the vocabulary is rejected with the vocabulary named", asyn
  *     Then the call fails with the mailbox's not-found reason.
  */
 test("reply for an unknown requestId surfaces the mailbox not-found reason", async () => {
-  const { mailboxDir } = await setup();
+	const { mailboxDir } = await setup();
 
-  await assert.rejects(
-    replyOutcome({ mailboxDir, requestId: "req-does-not-exist", status: "DONE", workerPane: "worker-b" }),
-    (err) => err instanceof ReplyError && err.kind === "not-found",
-  );
+	await assert.rejects(
+		replyOutcome({
+			mailboxDir,
+			requestId: "req-does-not-exist",
+			status: "DONE",
+			workerPane: "worker-b",
+		}),
+		(err) => err instanceof ReplyError && err.kind === "not-found",
+	);
 });
 
 /**
@@ -149,10 +184,17 @@ test("reply for an unknown requestId surfaces the mailbox not-found reason", asy
  *     Then the call fails with the unbound-pane reason.
  */
 test("reply from an unbound pane fails fast with the unbound-pane reason", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  await assert.rejects(
-    replyOutcome({ mailboxDir, requestId, status: "DONE", workerPane: "never-started" }),
-    (err) => err instanceof ReplyError && /no session identity is bound/.test(err.message),
-  );
+	await assert.rejects(
+		replyOutcome({
+			mailboxDir,
+			requestId,
+			status: "DONE",
+			workerPane: "never-started",
+		}),
+		(err) =>
+			err instanceof ReplyError &&
+			/no session identity is bound/.test(err.message),
+	);
 });

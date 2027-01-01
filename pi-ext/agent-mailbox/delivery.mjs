@@ -22,20 +22,20 @@ const CONSUMED_PREFIX = "delivered reply for ";
  * messageType "custom").
  */
 export function deliveryMessage({ requestId, worker, reply }) {
-  const workerLabel = worker ?? "unknown-worker";
-  return {
-    customType: "agent-mailbox-delivery",
-    content:
-      `Outcome from worker ${workerLabel} for request ${requestId} ` +
-      `(status: ${reply.status}):\n${reply.report ?? "(no report)"}`,
-    display: true,
-    details: {
-      requestId,
-      worker: workerLabel,
-      reply,
-      source: "agent-mailbox-delivery",
-    },
-  };
+	const workerLabel = worker ?? "unknown-worker";
+	return {
+		customType: "agent-mailbox-delivery",
+		content:
+			`Outcome from worker ${workerLabel} for request ${requestId} ` +
+			`(status: ${reply.status}):\n${reply.report ?? "(no report)"}`,
+		display: true,
+		details: {
+			requestId,
+			worker: workerLabel,
+			reply,
+			source: "agent-mailbox-delivery",
+		},
+	};
 }
 
 /**
@@ -51,50 +51,53 @@ export function deliveryMessage({ requestId, worker, reply }) {
  * the mailbox's delivered flag). Returns { delivered: [...] }.
  */
 export async function probeDeliveries({
-  mailboxDir,
-  requesterIdentity,
-  sendMessage,
-  seen = new Set(),
-  runMailbox: runMailboxImpl = defaultRunMailbox,
+	mailboxDir,
+	requesterIdentity,
+	sendMessage,
+	seen = new Set(),
+	runMailbox: runMailboxImpl = defaultRunMailbox,
 }) {
-  if (!mailboxDir || !requesterIdentity) return { delivered: [] };
-  const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
-  if (listed.code !== 0) return { delivered: [] };
-  const ids = listed.stdout
-    .split("\n")
-    .map((line) => line.split("\t")[0].trim())
-    .filter(Boolean);
-  const delivered = [];
-  for (const requestId of ids) {
-    if (seen.has(requestId)) continue;
-    const shown = await runMailboxImpl({ mailboxDir, args: ["show", "--id", requestId] });
-    if (shown.code !== 0) continue;
-    let record;
-    try {
-      record = JSON.parse(shown.stdout);
-    } catch {
-      continue;
-    }
-    if (!record.reply || record.delivered) continue;
-    if (record.requester !== requesterIdentity) continue;
-    const consumed = await runMailboxImpl({
-      mailboxDir,
-      args: ["consume", "--id", requestId, "--requester", requesterIdentity],
-    });
-    if (consumed.code !== 0 || !consumed.stdout.startsWith(CONSUMED_PREFIX)) {
-      // Lost race (another consumer delivered first), held-paused, or a
-      // refusal — in every case this process must not send a continuation
-      // (EXT-4b: no duplicate continuation).
-      continue;
-    }
-    seen.add(requestId);
-    const delivery = { requestId, reply: record.reply, worker: record.worker };
-    delivered.push(delivery);
-    if (sendMessage) {
-      sendMessage(deliveryMessage(delivery), { triggerTurn: true });
-    }
-  }
-  return { delivered };
+	if (!mailboxDir || !requesterIdentity) return { delivered: [] };
+	const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
+	if (listed.code !== 0) return { delivered: [] };
+	const ids = listed.stdout
+		.split("\n")
+		.map((line) => line.split("\t")[0].trim())
+		.filter(Boolean);
+	const delivered = [];
+	for (const requestId of ids) {
+		if (seen.has(requestId)) continue;
+		const shown = await runMailboxImpl({
+			mailboxDir,
+			args: ["show", "--id", requestId],
+		});
+		if (shown.code !== 0) continue;
+		let record;
+		try {
+			record = JSON.parse(shown.stdout);
+		} catch {
+			continue;
+		}
+		if (!record.reply || record.delivered) continue;
+		if (record.requester !== requesterIdentity) continue;
+		const consumed = await runMailboxImpl({
+			mailboxDir,
+			args: ["consume", "--id", requestId, "--requester", requesterIdentity],
+		});
+		if (consumed.code !== 0 || !consumed.stdout.startsWith(CONSUMED_PREFIX)) {
+			// Lost race (another consumer delivered first), held-paused, or a
+			// refusal — in every case this process must not send a continuation
+			// (EXT-4b: no duplicate continuation).
+			continue;
+		}
+		seen.add(requestId);
+		const delivery = { requestId, reply: record.reply, worker: record.worker };
+		delivered.push(delivery);
+		if (sendMessage) {
+			sendMessage(deliveryMessage(delivery), { triggerTurn: true });
+		}
+	}
+	return { delivered };
 }
 
 /**
@@ -106,67 +109,67 @@ export async function probeDeliveries({
  * and one seen-set, so a reply can never produce two continuations.
  */
 export function createDeliveryHooks(pi, options = {}) {
-  const mailboxDir = options.mailboxDir ?? storeDir();
-  const seen = new Set();
-  let inFlight = false;
-  let timer = null;
-  // Most recently started probe promise (issue#102): lets tests await the
-  // fire-and-forget lifecycle probes deterministically instead of sleeping
-  // on wall-clock timers. Not used by production callers.
-  let lastProbe = null;
+	const mailboxDir = options.mailboxDir ?? storeDir();
+	const seen = new Set();
+	let inFlight = false;
+	let timer = null;
+	// Most recently started probe promise (issue#102): lets tests await the
+	// fire-and-forget lifecycle probes deterministically instead of sleeping
+	// on wall-clock timers. Not used by production callers.
+	let lastProbe = null;
 
-  const resolveIdentity = async (paneName) => {
-    if (options.requesterIdentity) return options.requesterIdentity;
-    if (!paneName) return null;
-    const { resolvePane } = await import("./identity.mjs");
-    const own = await resolvePane({ mailboxDir, paneName });
-    return own?.sessionId ?? null;
-  };
+	const resolveIdentity = async (paneName) => {
+		if (options.requesterIdentity) return options.requesterIdentity;
+		if (!paneName) return null;
+		const { resolvePane } = await import("./identity.mjs");
+		const own = await resolvePane({ mailboxDir, paneName });
+		return own?.sessionId ?? null;
+	};
 
-  const probe = (paneName) => {
-    if (!mailboxDir || inFlight) return lastProbe;
-    inFlight = true;
-    lastProbe = (async () => {
-      try {
-        const requesterIdentity = await resolveIdentity(paneName);
-        await probeDeliveries({
-          mailboxDir,
-          requesterIdentity,
-          seen,
-          sendMessage: (message, opts) => pi.sendMessage(message, opts),
-        });
-      } catch {
-        // Delivery is best-effort: the mailbox persists the reply and a later
-        // probe (or agent_wait) still delivers it.
-      } finally {
-        inFlight = false;
-      }
-    })();
-    return lastProbe;
-  };
+	const probe = (paneName) => {
+		if (!mailboxDir || inFlight) return lastProbe;
+		inFlight = true;
+		lastProbe = (async () => {
+			try {
+				const requesterIdentity = await resolveIdentity(paneName);
+				await probeDeliveries({
+					mailboxDir,
+					requesterIdentity,
+					seen,
+					sendMessage: (message, opts) => pi.sendMessage(message, opts),
+				});
+			} catch {
+				// Delivery is best-effort: the mailbox persists the reply and a later
+				// probe (or agent_wait) still delivers it.
+			} finally {
+				inFlight = false;
+			}
+		})();
+		return lastProbe;
+	};
 
-  return {
-    onSessionStart(paneName) {
-      if (!mailboxDir) return;
-      probe(paneName);
-      if (!timer && (options.probeMs ?? 2000) > 0) {
-        timer = setInterval(() => probe(paneName), options.probeMs ?? 2000);
-        timer.unref?.();
-      }
-    },
-    onTurnEnd(paneName) {
-      probe(paneName);
-    },
-    onSessionShutdown() {
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-      }
-    },
-    // Awaitable seam for tests: resolves when the most recent probe finishes
-    // (null if no probe has started).
-    get lastProbe() {
-      return lastProbe;
-    },
-  };
+	return {
+		onSessionStart(paneName) {
+			if (!mailboxDir) return;
+			probe(paneName);
+			if (!timer && (options.probeMs ?? 2000) > 0) {
+				timer = setInterval(() => probe(paneName), options.probeMs ?? 2000);
+				timer.unref?.();
+			}
+		},
+		onTurnEnd(paneName) {
+			probe(paneName);
+		},
+		onSessionShutdown() {
+			if (timer) {
+				clearInterval(timer);
+				timer = null;
+			}
+		},
+		// Awaitable seam for tests: resolves when the most recent probe finishes
+		// (null if no probe has started).
+		get lastProbe() {
+			return lastProbe;
+		},
+	};
 }

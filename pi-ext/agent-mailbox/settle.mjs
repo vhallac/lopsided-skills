@@ -14,7 +14,7 @@ import { replyOutcome } from "./reply.mjs";
 import { resolvePane } from "./identity.mjs";
 
 export const STOPPED_REPORT =
-  "stopped without a result: the worker session settled (session ended) without calling agent_reply";
+	"stopped without a result: the worker session settled (session ended) without calling agent_reply";
 
 /**
  * Sweep dispatched requests owned by this worker session and settle the ones
@@ -38,67 +38,70 @@ export const STOPPED_REPORT =
  * (the request stays pending and inspectable).
  */
 export async function settlePendingOnShutdown({
-  mailboxDir,
-  workerPane,
-  workerIdentity,
-  status = "FAILED",
-  report = STOPPED_REPORT,
-  runMailbox: runMailboxImpl = defaultRunMailbox,
-  resolvePane: resolvePaneImpl = resolvePane,
+	mailboxDir,
+	workerPane,
+	workerIdentity,
+	status = "FAILED",
+	report = STOPPED_REPORT,
+	runMailbox: runMailboxImpl = defaultRunMailbox,
+	resolvePane: resolvePaneImpl = resolvePane,
 }) {
-  if (!mailboxDir) return { settled: [] };
+	if (!mailboxDir) return { settled: [] };
 
-  let identity = workerIdentity;
-  if (!identity && workerPane) {
-    const binding = await resolvePaneImpl({ mailboxDir, paneName: workerPane });
-    identity = binding?.sessionId ?? null;
-  }
-  if (!identity) return { settled: [] };
+	let identity = workerIdentity;
+	if (!identity && workerPane) {
+		const binding = await resolvePaneImpl({ mailboxDir, paneName: workerPane });
+		identity = binding?.sessionId ?? null;
+	}
+	if (!identity) return { settled: [] };
 
-  const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
-  if (listed.code !== 0) return { settled: [] };
-  const ids = listed.stdout
-    .split("\n")
-    .map((line) => line.split("\t")[0].trim())
-    .filter(Boolean);
+	const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
+	if (listed.code !== 0) return { settled: [] };
+	const ids = listed.stdout
+		.split("\n")
+		.map((line) => line.split("\t")[0].trim())
+		.filter(Boolean);
 
-  const settled = [];
-  const skipped = { cancelled: 0, failed: 0 };
-  for (const requestId of ids) {
-    const shown = await runMailboxImpl({ mailboxDir, args: ["show", "--id", requestId] });
-    if (shown.code !== 0) continue;
-    let record;
-    try {
-      record = JSON.parse(shown.stdout);
-    } catch {
-      continue;
-    }
-    if (record.worker !== identity) continue;
-    if (record.reply) continue;
-    if (record.state === "cancelled") {
-      // Decision 014: cancel is terminal and binds no outcome — nothing to
-      // settle. Skip without attempting a reply (R1.F1).
-      skipped.cancelled += 1;
-      continue;
-    }
-    // Ordinary reply path: mailbox validates the vocabulary and the worker
-    // identity (EXT-3b) and persists the outcome; the request stays fully
-    // inspectable (show) and deliverable (consume) afterwards. A per-record
-    // rejection (e.g. a race with a concurrent cancel) is contained: the
-    // sweep continues with the remaining records instead of aborting (R1.F1).
-    try {
-      await replyOutcome({
-        mailboxDir,
-        requestId,
-        status,
-        report,
-        workerIdentity: identity,
-        runMailbox: runMailboxImpl,
-      });
-      settled.push(requestId);
-    } catch {
-      skipped.failed += 1;
-    }
-  }
-  return { settled, skipped };
+	const settled = [];
+	const skipped = { cancelled: 0, failed: 0 };
+	for (const requestId of ids) {
+		const shown = await runMailboxImpl({
+			mailboxDir,
+			args: ["show", "--id", requestId],
+		});
+		if (shown.code !== 0) continue;
+		let record;
+		try {
+			record = JSON.parse(shown.stdout);
+		} catch {
+			continue;
+		}
+		if (record.worker !== identity) continue;
+		if (record.reply) continue;
+		if (record.state === "cancelled") {
+			// Decision 014: cancel is terminal and binds no outcome — nothing to
+			// settle. Skip without attempting a reply (R1.F1).
+			skipped.cancelled += 1;
+			continue;
+		}
+		// Ordinary reply path: mailbox validates the vocabulary and the worker
+		// identity (EXT-3b) and persists the outcome; the request stays fully
+		// inspectable (show) and deliverable (consume) afterwards. A per-record
+		// rejection (e.g. a race with a concurrent cancel) is contained: the
+		// sweep continues with the remaining records instead of aborting (R1.F1).
+		try {
+			await replyOutcome({
+				mailboxDir,
+				requestId,
+				status,
+				report,
+				workerIdentity: identity,
+				runMailbox: runMailboxImpl,
+			});
+			settled.push(requestId);
+		} catch {
+			skipped.failed += 1;
+		}
+	}
+	return { settled, skipped };
 }

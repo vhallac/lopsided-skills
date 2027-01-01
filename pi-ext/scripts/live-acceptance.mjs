@@ -33,13 +33,16 @@ const logsDir = join(workDir, "logs");
 const keepPanes = process.argv.includes("--keep-panes");
 
 async function herdr(args) {
-  const { stdout } = await run("herdr", args, { cwd: repoRoot, timeout: 60000 });
-  return stdout;
+	const { stdout } = await run("herdr", args, {
+		cwd: repoRoot,
+		timeout: 60000,
+	});
+	return stdout;
 }
 function paneIdFrom(json) {
-  const line = json.split("\n").find((l) => l.trim().startsWith("{"));
-  const parsed = JSON.parse(line);
-  return parsed?.result?.pane?.pane_id ?? null;
+	const line = json.split("\n").find((l) => l.trim().startsWith("{"));
+	const parsed = JSON.parse(line);
+	return parsed?.result?.pane?.pane_id ?? null;
 }
 
 await rm(workDir, { recursive: true, force: true });
@@ -48,53 +51,99 @@ await mkdir(mailboxDir, { recursive: true });
 
 const panes = [];
 try {
-  // Two sibling panes, same cwd as this process (the worktree root).
-  const a = paneIdFrom(await herdr(["pane", "split", "--current", "--direction", "down", "--cwd", repoRoot, "--no-focus"]));
-  const b = paneIdFrom(await herdr(["pane", "split", "--current", "--direction", "down", "--cwd", repoRoot, "--no-focus"]));
-  if (!a || !b) throw new Error(`pane split failed: a=${a} b=${b}`);
-  panes.push(a, b);
-  console.log(`LIVE-PANES requester=${a} worker=${b}`);
+	// Two sibling panes, same cwd as this process (the worktree root).
+	const a = paneIdFrom(
+		await herdr([
+			"pane",
+			"split",
+			"--current",
+			"--direction",
+			"down",
+			"--cwd",
+			repoRoot,
+			"--no-focus",
+		]),
+	);
+	const b = paneIdFrom(
+		await herdr([
+			"pane",
+			"split",
+			"--current",
+			"--direction",
+			"down",
+			"--cwd",
+			repoRoot,
+			"--no-focus",
+		]),
+	);
+	if (!a || !b) throw new Error(`pane split failed: a=${a} b=${b}`);
+	panes.push(a, b);
+	console.log(`LIVE-PANES requester=${a} worker=${b}`);
 
-  // HERDR_PANE_ID is what a real herdr pane inherits (#67); injecting it
-  // exercises the extension's fallback instead of the AGENT_PANE override.
-  const env = (pane) => `MAILBOX_DIR=${mailboxDir} HERDR_PANE_ID=${pane}`;
-  await herdr([
-    "pane", "run", b,
-    `cd ${repoRoot} && ${env(b)} LIVE_WORKER_PANE=${a} node pi-ext/scripts/live-worker.mjs > ${logsDir}/worker.log 2>&1`,
-  ]);
-  await herdr([
-    "pane", "run", a,
-    `cd ${repoRoot} && ${env(a)} LIVE_WORKER_PANE=${b} node pi-ext/scripts/live-requester.mjs > ${logsDir}/requester.log 2>&1`,
-  ]);
+	// HERDR_PANE_ID is what a real herdr pane inherits (#67); injecting it
+	// exercises the extension's fallback instead of the AGENT_PANE override.
+	const env = (pane) => `MAILBOX_DIR=${mailboxDir} HERDR_PANE_ID=${pane}`;
+	await herdr([
+		"pane",
+		"run",
+		b,
+		`cd ${repoRoot} && ${env(b)} LIVE_WORKER_PANE=${a} node pi-ext/scripts/live-worker.mjs > ${logsDir}/worker.log 2>&1`,
+	]);
+	await herdr([
+		"pane",
+		"run",
+		a,
+		`cd ${repoRoot} && ${env(a)} LIVE_WORKER_PANE=${b} node pi-ext/scripts/live-requester.mjs > ${logsDir}/requester.log 2>&1`,
+	]);
 
-  const deadline = Date.now() + 120_000;
-  let outcome = null;
-  for (;;) {
-    const requesterLog = await readFile(join(logsDir, "requester.log"), "utf8").catch(() => "");
-    if (requesterLog.includes("LIVE-ALL-PASS")) { outcome = "pass"; break; }
-    if (requesterLog.includes("LIVE-ALL-FAIL") || requesterLog.includes("FATAL")) { outcome = "fail"; break; }
-    if (Date.now() >= deadline) { outcome = "timeout"; break; }
-    await new Promise((r) => setTimeout(r, 500));
-  }
+	const deadline = Date.now() + 120_000;
+	let outcome = null;
+	for (;;) {
+		const requesterLog = await readFile(
+			join(logsDir, "requester.log"),
+			"utf8",
+		).catch(() => "");
+		if (requesterLog.includes("LIVE-ALL-PASS")) {
+			outcome = "pass";
+			break;
+		}
+		if (
+			requesterLog.includes("LIVE-ALL-FAIL") ||
+			requesterLog.includes("FATAL")
+		) {
+			outcome = "fail";
+			break;
+		}
+		if (Date.now() >= deadline) {
+			outcome = "timeout";
+			break;
+		}
+		await new Promise((r) => setTimeout(r, 500));
+	}
 
-  const requesterLog = await readFile(join(logsDir, "requester.log"), "utf8").catch(() => "");
-  const workerLog = await readFile(join(logsDir, "worker.log"), "utf8").catch(() => "");
-  console.log("--- requester.log ---");
-  console.log(requesterLog.trim() || "(empty)");
-  console.log("--- worker.log ---");
-  console.log(workerLog.trim() || "(empty)");
+	const requesterLog = await readFile(
+		join(logsDir, "requester.log"),
+		"utf8",
+	).catch(() => "");
+	const workerLog = await readFile(join(logsDir, "worker.log"), "utf8").catch(
+		() => "",
+	);
+	console.log("--- requester.log ---");
+	console.log(requesterLog.trim() || "(empty)");
+	console.log("--- worker.log ---");
+	console.log(workerLog.trim() || "(empty)");
 
-  if (outcome === "pass") {
-    console.log("LIVE-ACCEPTANCE-PASS");
-    process.exitCode = 0;
-  } else {
-    console.log(`LIVE-ACCEPTANCE-FAIL outcome=${outcome}`);
-    process.exitCode = 1;
-  }
+	if (outcome === "pass") {
+		console.log("LIVE-ACCEPTANCE-PASS");
+		process.exitCode = 0;
+	} else {
+		console.log(`LIVE-ACCEPTANCE-FAIL outcome=${outcome}`);
+		process.exitCode = 1;
+	}
 } finally {
-  if (!keepPanes) {
-    for (const p of panes) {
-      await herdr(["pane", "close", p]).catch(() => {});
-    }
-  }
+	if (!keepPanes) {
+		for (const p of panes) {
+			await herdr(["pane", "close", p]).catch(() => {});
+		}
+	}
 }

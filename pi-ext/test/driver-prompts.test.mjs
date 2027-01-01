@@ -10,27 +10,36 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const promptsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "prompts");
+const promptsDir = join(
+	dirname(fileURLToPath(import.meta.url)),
+	"..",
+	"..",
+	"prompts",
+);
 const PROMPT_FILES = ["plan-kick.md", "plan-drive.md"];
 
 function readPrompt(name) {
-  return readFileSync(join(promptsDir, name), "utf8");
+	return readFileSync(join(promptsDir, name), "utf8");
 }
 
 function linesOf(name) {
-  return readPrompt(name).split("\n");
+	return readPrompt(name).split("\n");
 }
 
 function resolutionBlock(name) {
-  const lines = linesOf(name);
-  const start = lines.findIndex((line) => line.startsWith("## Manager resolution"));
-  assert.notEqual(start, -1, `${name} carries a manager-resolution block`);
-  const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
-  return lines.slice(start, end === -1 ? lines.length : end);
+	const lines = linesOf(name);
+	const start = lines.findIndex((line) =>
+		line.startsWith("## Manager resolution"),
+	);
+	assert.notEqual(start, -1, `${name} carries a manager-resolution block`);
+	const end = lines.findIndex(
+		(line, index) => index > start && line.startsWith("## "),
+	);
+	return lines.slice(start, end === -1 ? lines.length : end);
 }
 
 const MANAGER_COMMAND =
-  /\b(?:hc\s+(?:run|send|read|ls|get|wait)\b|herdr(?:-plan-agent|-drive)\b|herdr\s+(?:agent|tab)\b)/;
+	/\b(?:hc\s+(?:run|send|read|ls|get|wait)\b|herdr(?:-plan-agent|-drive)\b|herdr\s+(?:agent|tab)\b)/;
 const BLOCKING_OR_SLEEP = /--wait\b|\bhc\s+wait\b|\bsleep\s+(?:\d+|N)\b/;
 
 /**
@@ -43,24 +52,28 @@ const BLOCKING_OR_SLEEP = /--wait\b|\bhc\s+wait\b|\bsleep\s+(?:\d+|N)\b/;
  *   manager-specific command occurs only in the resolution table
  */
 test("C1: manager-specific commands occur only in the manager-resolution block", () => {
-  for (const name of PROMPT_FILES) {
-    const lines = linesOf(name);
-    const start = lines.findIndex((line) => line.startsWith("## Manager resolution"));
-    assert.notEqual(start, -1, `${name} carries a manager-resolution block`);
-    const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
-    const outside = [
-      ...lines.slice(0, start),
-      ...lines.slice(end === -1 ? lines.length : end),
-    ];
+	for (const name of PROMPT_FILES) {
+		const lines = linesOf(name);
+		const start = lines.findIndex((line) =>
+			line.startsWith("## Manager resolution"),
+		);
+		assert.notEqual(start, -1, `${name} carries a manager-resolution block`);
+		const end = lines.findIndex(
+			(line, index) => index > start && line.startsWith("## "),
+		);
+		const outside = [
+			...lines.slice(0, start),
+			...lines.slice(end === -1 ? lines.length : end),
+		];
 
-    for (const line of outside) {
-      assert.doesNotMatch(
-        line,
-        MANAGER_COMMAND,
-        `${name} names a manager-specific command outside the resolution block: ${line}`
-      );
-    }
-  }
+		for (const line of outside) {
+			assert.doesNotMatch(
+				line,
+				MANAGER_COMMAND,
+				`${name} names a manager-specific command outside the resolution block: ${line}`,
+			);
+		}
+	}
 });
 
 /**
@@ -78,22 +91,27 @@ test("C1: manager-specific commands occur only in the manager-resolution block",
  *   And the address-map row resolves the pane address from the stream name
  */
 test("C2: the worker gets its mailbox identity from the stream at spawn", () => {
-  const block = resolutionBlock("plan-kick.md");
-  const startRow = block.find((line) => line.startsWith("| start/reuse worker |"));
-  assert.ok(startRow, "plan-kick.md has a start/reuse row");
-  const hcStart = startRow.split("|")[2]?.trim() ?? "";
-  assert.match(hcStart, /\bhc run\b/);
-  assert.match(hcStart, /--name <stream>/);
-  assert.match(hcStart, /env AGENT_PANE=<stream> MAILBOX_DIR=<mailbox-store>/);
-  const herdrStart = startRow.split("|")[3]?.trim() ?? "";
-  assert.match(herdrStart, /herdr-plan-agent <stream>/);
-  assert.match(herdrStart, /--env AGENT_PANE=<stream>/);
+	const block = resolutionBlock("plan-kick.md");
+	const startRow = block.find((line) =>
+		line.startsWith("| start/reuse worker |"),
+	);
+	assert.ok(startRow, "plan-kick.md has a start/reuse row");
+	const hcStart = startRow.split("|")[2]?.trim() ?? "";
+	assert.match(hcStart, /\bhc run\b/);
+	assert.match(hcStart, /--name <stream>/);
+	assert.match(hcStart, /env AGENT_PANE=<stream> MAILBOX_DIR=<mailbox-store>/);
+	const herdrStart = startRow.split("|")[3]?.trim() ?? "";
+	assert.match(herdrStart, /herdr-plan-agent <stream>/);
+	assert.match(herdrStart, /--env AGENT_PANE=<stream>/);
 
-  const addressRow = block.find((line) => line.startsWith("| address map"));
-  assert.ok(addressRow, "plan-kick.md has an address-map row");
-  assert.match(addressRow, /\bhc ls --json\b/);
-  assert.match(addressRow, /herdr agent get <stream>/);
-  assert.match(addressRow, /mailbox identity is the stream itself via AGENT_PANE/);
+	const addressRow = block.find((line) => line.startsWith("| address map"));
+	assert.ok(addressRow, "plan-kick.md has an address-map row");
+	assert.match(addressRow, /\bhc ls --json\b/);
+	assert.match(addressRow, /herdr agent get <stream>/);
+	assert.match(
+		addressRow,
+		/mailbox identity is the stream itself via AGENT_PANE/,
+	);
 });
 
 /**
@@ -106,20 +124,22 @@ test("C2: the worker gets its mailbox identity from the stream at spawn", () => 
  *   is a prohibition
  */
 test("C3: neither prompt carries a manager blocking wait or sleep loop", () => {
-  for (const name of PROMPT_FILES) {
-    const offending = linesOf(name).filter((line) => BLOCKING_OR_SLEEP.test(line));
-    for (const line of offending) {
-      assert.match(
-        line,
-        /\bnever\b|\bnot\b|\bno\b/i,
-        `${name} uses a blocking wait or sleep loop without prohibiting it: ${line}`
-      );
-    }
-  }
+	for (const name of PROMPT_FILES) {
+		const offending = linesOf(name).filter((line) =>
+			BLOCKING_OR_SLEEP.test(line),
+		);
+		for (const line of offending) {
+			assert.match(
+				line,
+				/\bnever\b|\bnot\b|\bno\b/i,
+				`${name} uses a blocking wait or sleep loop without prohibiting it: ${line}`,
+			);
+		}
+	}
 
-  const drive = readPrompt("plan-drive.md");
-  assert.match(drive, /agent_wait` on a concrete `requestId`/);
-  assert.match(drive, /no `sleep N;` \+ read-tail cycles/);
+	const drive = readPrompt("plan-drive.md");
+	assert.match(drive, /agent_wait` on a concrete `requestId`/);
+	assert.match(drive, /no `sleep N;` \+ read-tail cycles/);
 });
 
 /**
@@ -134,18 +154,24 @@ test("C3: neither prompt carries a manager blocking wait or sleep loop", () => {
  *   worker's one-unit stop rule bounds only the worker's turn
  */
 test("C4: plan-drive drives to completion by default", () => {
-  const drive = readPrompt("plan-drive.md");
+	const drive = readPrompt("plan-drive.md");
 
-  assert.match(drive, /\*\*Default: drive to completion\.\*\*/);
-  assert.match(drive, /gate status requires it\s+\(`NEEDS_INPUT`, `BLOCKED`, `FAILED`, or a reported open issue\)/);
-  assert.match(drive, /plan's unit list is exhausted/);
-  assert.match(drive, /immediately dispatch the next unit in the same session/);
-  assert.match(drive, /a clean DONE is not an operator handback/);
-  assert.match(
-    drive,
-    /one-unit-per-round stop\s+rule bounds only the agent's turn/
-  );
-  assert.match(drive, /A worker `DONE` on unit U<n> means you\n {2}dispatch U<n\+1> immediately/);
+	assert.match(drive, /\*\*Default: drive to completion\.\*\*/);
+	assert.match(
+		drive,
+		/gate status requires it\s+\(`NEEDS_INPUT`, `BLOCKED`, `FAILED`, or a reported open issue\)/,
+	);
+	assert.match(drive, /plan's unit list is exhausted/);
+	assert.match(drive, /immediately dispatch the next unit in the same session/);
+	assert.match(drive, /a clean DONE is not an operator handback/);
+	assert.match(
+		drive,
+		/one-unit-per-round stop\s+rule bounds only the agent's turn/,
+	);
+	assert.match(
+		drive,
+		/A worker `DONE` on unit U<n> means you\n {2}dispatch U<n\+1> immediately/,
+	);
 });
 
 /**
@@ -163,16 +189,17 @@ test("C4: plan-drive drives to completion by default", () => {
  *   still addresses the second argument as an issue ref
  */
 test("C5: plan-kick renders the task directive; plan-drive renders directives", () => {
-  const kick = readPrompt("plan-kick.md");
-  const hint = kick.split("\n").find((l) => l.startsWith("argument-hint:")) ?? "";
-  assert.doesNotMatch(hint, /issue-ref/);
-  assert.match(hint, /<stream> <task-directive\.\.\.>/);
-  assert.match(kick, /stream \$1, task: \$\{@:2\}/);
-  assert.doesNotMatch(kick, /issue \$2/);
+	const kick = readPrompt("plan-kick.md");
+	const hint =
+		kick.split("\n").find((l) => l.startsWith("argument-hint:")) ?? "";
+	assert.doesNotMatch(hint, /issue-ref/);
+	assert.match(hint, /<stream> <task-directive\.\.\.>/);
+	assert.match(kick, /stream \$1, task: \$\{@:2\}/);
+	assert.doesNotMatch(kick, /issue \$2/);
 
-  const drive = readPrompt("plan-drive.md");
-  assert.match(drive, /argument list of this invocation is: \$@/);
-  assert.match(drive, /anything after `--` is an operator\s+directive/);
+	const drive = readPrompt("plan-drive.md");
+	assert.match(drive, /argument list of this invocation is: \$@/);
+	assert.match(drive, /anything after `--` is an operator\s+directive/);
 });
 
 /**
@@ -188,18 +215,22 @@ test("C5: plan-kick renders the task directive; plan-drive renders directives", 
  *   And a reuse-ignored rule is stated
  */
 test("C6: plan-kick renders the --model flag into the start/reuse op", () => {
-  const kick = readPrompt("plan-kick.md");
-  const hint = kick.split("\n").find((l) => l.startsWith("argument-hint:")) ?? "";
-  assert.match(hint, /--model <provider>\/<model>\[:<thinking>\]/);
-  const block = resolutionBlock("plan-kick.md");
-  const startRow = block.find((l) => l.startsWith("| start/reuse worker"));
-  assert.ok(startRow, "plan-kick.md has a start/reuse row");
-  assert.match(startRow, /pi \[--model <spec>\]/);
-  assert.match(startRow, /herdr-plan-agent <stream>/);
-  assert.match(startRow, /\[--model <spec>\]/);
-  assert.match(kick, /pinned at spawn/);
-  assert.match(kick, /reused the flag is ignored/);
-  assert.match(kick, /Strip the flag and its value from the invocation\narguments/);
+	const kick = readPrompt("plan-kick.md");
+	const hint =
+		kick.split("\n").find((l) => l.startsWith("argument-hint:")) ?? "";
+	assert.match(hint, /--model <provider>\/<model>\[:<thinking>\]/);
+	const block = resolutionBlock("plan-kick.md");
+	const startRow = block.find((l) => l.startsWith("| start/reuse worker"));
+	assert.ok(startRow, "plan-kick.md has a start/reuse row");
+	assert.match(startRow, /pi \[--model <spec>\]/);
+	assert.match(startRow, /herdr-plan-agent <stream>/);
+	assert.match(startRow, /\[--model <spec>\]/);
+	assert.match(kick, /pinned at spawn/);
+	assert.match(kick, /reused the flag is ignored/);
+	assert.match(
+		kick,
+		/Strip the flag and its value from the invocation\narguments/,
+	);
 });
 
 /**
@@ -213,12 +244,15 @@ test("C6: plan-kick renders the --model flag into the start/reuse op", () => {
  *   the worktree path is resolved/created create-if-absent
  */
 test("104-SC-1: plan-kick binds by stream with create-if-absent worktree", () => {
-  const kick = readPrompt("plan-kick.md");
-  assert.match(kick, /\$1` names the stream/);
-  assert.match(kick, /\.\.\/<repo>-wt\/<stream>/);
-  assert.match(kick, /`git worktree list`/);
-  assert.match(kick, /create it with the worktree-management skill's `create` command/);
-  assert.match(kick, /cwd = the worktree root/);
+	const kick = readPrompt("plan-kick.md");
+	assert.match(kick, /\$1` names the stream/);
+	assert.match(kick, /\.\.\/<repo>-wt\/<stream>/);
+	assert.match(kick, /`git worktree list`/);
+	assert.match(
+		kick,
+		/create it with the worktree-management skill's `create` command/,
+	);
+	assert.match(kick, /cwd = the worktree root/);
 });
 
 /**
@@ -230,26 +264,26 @@ test("104-SC-1: plan-kick binds by stream with create-if-absent worktree", () =>
  *   already exist and surfaces a missing one as NEEDS_INPUT
  */
 test("104-EXT-9: plan-drive never creates a worktree; missing worktree is NEEDS_INPUT", () => {
-  const drive = readPrompt("plan-drive.md");
-  const renewalIdx = drive.indexOf("## Renewal");
-  assert.ok(renewalIdx > 0, "Renewal section exists");
-  const header = drive.slice(0, renewalIdx);
-  assert.match(
-    header,
-    /plan-drive never creates a worktree/,
-    "the rule is stated on the plain drive path (header/Step 0 region), not only in Renewal"
-  );
-  assert.match(
-    header,
-    /report NEEDS_INPUT naming it and stop/,
-    "missing stream worktree is surfaced as NEEDS_INPUT on the plain path"
-  );
-  const renewal = drive.slice(renewalIdx);
-  assert.match(
-    renewal,
-    /stream-worktree rule/,
-    "the Renewal section references the header rule instead of restating it"
-  );
+	const drive = readPrompt("plan-drive.md");
+	const renewalIdx = drive.indexOf("## Renewal");
+	assert.ok(renewalIdx > 0, "Renewal section exists");
+	const header = drive.slice(0, renewalIdx);
+	assert.match(
+		header,
+		/plan-drive never creates a worktree/,
+		"the rule is stated on the plain drive path (header/Step 0 region), not only in Renewal",
+	);
+	assert.match(
+		header,
+		/report NEEDS_INPUT naming it and stop/,
+		"missing stream worktree is surfaced as NEEDS_INPUT on the plain path",
+	);
+	const renewal = drive.slice(renewalIdx);
+	assert.match(
+		renewal,
+		/stream-worktree rule/,
+		"the Renewal section references the header rule instead of restating it",
+	);
 });
 
 /**
@@ -268,22 +302,28 @@ test("104-EXT-9: plan-drive never creates a worktree; missing worktree is NEEDS_
  *   --model under AGENT_PANE=<stream> And re-resolves the pane address
  */
 test("104-EXT-2: --renew retires the pane and restarts pinned to --model", () => {
-  const drive = readPrompt("plan-drive.md");
-  const section = drive.split(/^## /m).find((s) => s.startsWith("Renewal"));
-  assert.ok(section, "plan-drive.md carries a Renewal section");
-  assert.match(section, /retire-pane op/);
-  assert.match(
-    drive,
-    /resolve the pane behind the stream via the name-list op, then derive its tab via `herdr pane list` \(the entry whose `pane_id` matches the resolved pane\) and close it: `herdr tab close <tab-id>`/,
-    "retire-pane row is executable from its own row: pane-to-tab derivation pinned"
-  );
-  assert.match(section, /AGENT_PANE=<stream>/);
-  assert.match(section, /--model <spec>` verbatim so the fresh spawn is pinned/);
-  assert.match(section, /Re-resolve the pane address via the name-list op/);
-  assert.match(section, /The mailbox identity is still the stream name itself/);
-  assert.match(section, /if the wrapper emits a reuse\n {3}note, surface it to the operator/);
-  assert.match(section, /actual pin state/);
-  assert.match(section, /a reuse note means `--model` was not applied/);
+	const drive = readPrompt("plan-drive.md");
+	const section = drive.split(/^## /m).find((s) => s.startsWith("Renewal"));
+	assert.ok(section, "plan-drive.md carries a Renewal section");
+	assert.match(section, /retire-pane op/);
+	assert.match(
+		drive,
+		/resolve the pane behind the stream via the name-list op, then derive its tab via `herdr pane list` \(the entry whose `pane_id` matches the resolved pane\) and close it: `herdr tab close <tab-id>`/,
+		"retire-pane row is executable from its own row: pane-to-tab derivation pinned",
+	);
+	assert.match(section, /AGENT_PANE=<stream>/);
+	assert.match(
+		section,
+		/--model <spec>` verbatim so the fresh spawn is pinned/,
+	);
+	assert.match(section, /Re-resolve the pane address via the name-list op/);
+	assert.match(section, /The mailbox identity is still the stream name itself/);
+	assert.match(
+		section,
+		/if the wrapper emits a reuse\n {3}note, surface it to the operator/,
+	);
+	assert.match(section, /actual pin state/);
+	assert.match(section, /a reuse note means `--model` was not applied/);
 });
 
 /**
@@ -296,15 +336,15 @@ test("104-EXT-2: --renew retires the pane and restarts pinned to --model", () =>
  *   rule is stated with the operator report
  */
 test("104-EXT-3: --model without --renew is ignored and reported", () => {
-  const drive = readPrompt("plan-drive.md");
-  assert.match(
-    drive,
-    /`--model` is honored only together with `--renew` \(the model is pinned at\nspawn\)/
-  );
-  assert.match(
-    drive,
-    /`--model` without `--renew` is ignored — report that to the\noperator before continuing the drive with the pane's existing model/
-  );
+	const drive = readPrompt("plan-drive.md");
+	assert.match(
+		drive,
+		/`--model` is honored only together with `--renew` \(the model is pinned at\nspawn\)/,
+	);
+	assert.match(
+		drive,
+		/`--model` without `--renew` is ignored — report that to the\noperator before continuing the drive with the pane's existing model/,
+	);
 });
 
 /**
@@ -324,42 +364,48 @@ test("104-EXT-3: --model without --renew is ignored and reported", () => {
  *   are all present
  */
 test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-dispatch", () => {
-  const drive = readPrompt("plan-drive.md");
-  const section = drive
-    .split(/^## /m)
-    .find((s) => s.startsWith("Interrupted batches"));
-  assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
-  assert.match(section, /Call `agent_rebind` for this pane before anything else/);
-  assert.match(section, /If the rebind\n {3}fails, stop and escalate/);
-  assert.match(section, /`agent_list` shows every pending request/);
-  assert.match(
-    section,
-    /Reconcile each request against the plan's unit\n {3}list, your ledger, and worker liveness/,
-    "pending requests are reconciled against worker liveness"
-  );
-  assert.match(
-    section,
-    /use the name-list op \(the\n {3}manager-resolution table\) to determine whether the pane behind the\n {3}stream is still the worker session that took the request/,
-    "liveness is checked via the name-list op"
-  );
-  const residuePos = section.search(/residue check/);
-  const rearmPos = section.search(/Re-arm only after the residue check/);
-  assert.ok(residuePos !== -1 && rearmPos > residuePos, "residue check precedes any re-wait");
-  assert.match(
-    section,
-    /instruct the fresh worker to run `agent_rebind` as worker and then\n {5}execute the pending request/,
-    "replaced worker recovery: rebind as worker, then execute"
-  );
-  assert.match(
-    section,
-    /When no live worker can be established for the stream, surface the\n {5}request as operator-gated state alongside the residue check and do\n {5}not re-dispatch it/,
-    "operator-gated fallback when no live worker"
-  );
-  assert.match(
-    section,
-    /the\n {5}request is re-waited, not re-dispatched \(re-dispatching would run\n {5}the unit twice\)/,
-    "requests are re-waited, not re-dispatched"
-  );
+	const drive = readPrompt("plan-drive.md");
+	const section = drive
+		.split(/^## /m)
+		.find((s) => s.startsWith("Interrupted batches"));
+	assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
+	assert.match(
+		section,
+		/Call `agent_rebind` for this pane before anything else/,
+	);
+	assert.match(section, /If the rebind\n {3}fails, stop and escalate/);
+	assert.match(section, /`agent_list` shows every pending request/);
+	assert.match(
+		section,
+		/Reconcile each request against the plan's unit\n {3}list, your ledger, and worker liveness/,
+		"pending requests are reconciled against worker liveness",
+	);
+	assert.match(
+		section,
+		/use the name-list op \(the\n {3}manager-resolution table\) to determine whether the pane behind the\n {3}stream is still the worker session that took the request/,
+		"liveness is checked via the name-list op",
+	);
+	const residuePos = section.search(/residue check/);
+	const rearmPos = section.search(/Re-arm only after the residue check/);
+	assert.ok(
+		residuePos !== -1 && rearmPos > residuePos,
+		"residue check precedes any re-wait",
+	);
+	assert.match(
+		section,
+		/instruct the fresh worker to run `agent_rebind` as worker and then\n {5}execute the pending request/,
+		"replaced worker recovery: rebind as worker, then execute",
+	);
+	assert.match(
+		section,
+		/When no live worker can be established for the stream, surface the\n {5}request as operator-gated state alongside the residue check and do\n {5}not re-dispatch it/,
+		"operator-gated fallback when no live worker",
+	);
+	assert.match(
+		section,
+		/the\n {5}request is re-waited, not re-dispatched \(re-dispatching would run\n {5}the unit twice\)/,
+		"requests are re-waited, not re-dispatched",
+	);
 });
 
 /**
@@ -378,37 +424,46 @@ test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-d
  *   all appear, with the residue check ordered before fresh dispatch
  */
 test("104-EXT-5: residue check runs before fresh dispatch and stops on residue", () => {
-  const drive = readPrompt("plan-drive.md");
-  const section = drive
-    .split(/^## /m)
-    .find((s) => s.startsWith("Interrupted batches"));
-  assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
-  assert.match(section, /run the residue check on each\s+agent's\s+stream worktree/);
-  assert.match(section, /`git status\n {3}--porcelain`/);
-  assert.match(
-    section,
-    /surface the residue to the\s+operator with the affected unit\(s\)\s+and STOP the drive for that agent/,
-    "crash residue is surfaced and the drive stops for the operator"
-  );
-  assert.match(section, /Never dispatch a frontier\s+unit on top of unexplained\s+residue/);
-  assert.match(
-    section,
-    /Reconcile\s+the residue against `plan\.py status` before classifying it/,
-    "residue classification reconciles against the plan marks"
-  );
-  assert.match(
-    section,
-    /the residue is a lost\s+commit — surface `completed unit, lost commit` and offer\s+commit\/verify; never discard or re-dispatch a DONE unit/,
-    "DONE-marked unit residue is classified as a lost commit"
-  );
-  assert.match(
-    section,
-    /Keep\/discard applies\s+only to units with no completion mark/,
-    "keep/discard is restricted to units without a completion mark"
-  );
-  const residuePos = section.search(/residue check/);
-  const freshPos = section.search(/are dispatched fresh/);
-  assert.ok(residuePos !== -1 && freshPos > residuePos, "residue check precedes fresh dispatch");
+	const drive = readPrompt("plan-drive.md");
+	const section = drive
+		.split(/^## /m)
+		.find((s) => s.startsWith("Interrupted batches"));
+	assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
+	assert.match(
+		section,
+		/run the residue check on each\s+agent's\s+stream worktree/,
+	);
+	assert.match(section, /`git status\n {3}--porcelain`/);
+	assert.match(
+		section,
+		/surface the residue to the\s+operator with the affected unit\(s\)\s+and STOP the drive for that agent/,
+		"crash residue is surfaced and the drive stops for the operator",
+	);
+	assert.match(
+		section,
+		/Never dispatch a frontier\s+unit on top of unexplained\s+residue/,
+	);
+	assert.match(
+		section,
+		/Reconcile\s+the residue against `plan\.py status` before classifying it/,
+		"residue classification reconciles against the plan marks",
+	);
+	assert.match(
+		section,
+		/the residue is a lost\s+commit — surface `completed unit, lost commit` and offer\s+commit\/verify; never discard or re-dispatch a DONE unit/,
+		"DONE-marked unit residue is classified as a lost commit",
+	);
+	assert.match(
+		section,
+		/Keep\/discard applies\s+only to units with no completion mark/,
+		"keep/discard is restricted to units without a completion mark",
+	);
+	const residuePos = section.search(/residue check/);
+	const freshPos = section.search(/are dispatched fresh/);
+	assert.ok(
+		residuePos !== -1 && freshPos > residuePos,
+		"residue check precedes fresh dispatch",
+	);
 });
 
 /**
@@ -433,19 +488,28 @@ test("104-EXT-5: residue check runs before fresh dispatch and stops on residue",
  *   delivered to the worker
  */
 test("111-SC-1: herdr deliver row uses positional text without a -- separator", () => {
-  for (const name of PROMPT_FILES) {
-    const row = resolutionBlock(name).find((line) =>
-      line.startsWith("| deliver message |")
-    );
-    assert.ok(row, `${name} has a deliver-message row`);
-    const herdrCell = row.split("|")[3]?.trim() ?? "";
-    assert.match(herdrCell, /`herdr agent prompt <name> "Request <requestId>: <text>"`/,
-      `${name} herdr deliver cell uses positional prompt text carrying the requestId`);
-    assert.doesNotMatch(herdrCell, /prompt <name> -- /,
-      `${name} herdr deliver cell carries no -- separator before the text`);
-    assert.match(herdrCell, /never pass `--wait`/,
-      `${name} keeps the delivery-only/no---wait rule`);
-  }
+	for (const name of PROMPT_FILES) {
+		const row = resolutionBlock(name).find((line) =>
+			line.startsWith("| deliver message |"),
+		);
+		assert.ok(row, `${name} has a deliver-message row`);
+		const herdrCell = row.split("|")[3]?.trim() ?? "";
+		assert.match(
+			herdrCell,
+			/`herdr agent prompt <name> "Request <requestId>: <text>"`/,
+			`${name} herdr deliver cell uses positional prompt text carrying the requestId`,
+		);
+		assert.doesNotMatch(
+			herdrCell,
+			/prompt <name> -- /,
+			`${name} herdr deliver cell carries no -- separator before the text`,
+		);
+		assert.match(
+			herdrCell,
+			/never pass `--wait`/,
+			`${name} keeps the delivery-only/no---wait rule`,
+		);
+	}
 });
 
 /**
@@ -462,35 +526,44 @@ test("111-SC-1: herdr deliver row uses positional text without a -- separator", 
  *   report
  */
 test("111-SC-2: herdr delivery carries requestId and reply obligation", () => {
-  for (const name of PROMPT_FILES) {
-    const row = resolutionBlock(name).find((line) =>
-      line.startsWith("| deliver message |")
-    );
-    assert.ok(row, `${name} has a deliver-message row`);
-    const herdrCell = row.split("|")[3]?.trim() ?? "";
-    assert.match(herdrCell, /Request <requestId>: <text>/,
-      `${name} herdr deliver cell carries Request <requestId>: in the text`);
-    assert.match(herdrCell, /agent_reply\(requestId, \.\.\.\)/,
-      `${name} herdr deliver cell obliges agent_reply(requestId, ...)`);
-    assert.match(herdrCell, /with status and report/,
-      `${name} herdr deliver cell requires status and report in the reply`);
-  }
+	for (const name of PROMPT_FILES) {
+		const row = resolutionBlock(name).find((line) =>
+			line.startsWith("| deliver message |"),
+		);
+		assert.ok(row, `${name} has a deliver-message row`);
+		const herdrCell = row.split("|")[3]?.trim() ?? "";
+		assert.match(
+			herdrCell,
+			/Request <requestId>: <text>/,
+			`${name} herdr deliver cell carries Request <requestId>: in the text`,
+		);
+		assert.match(
+			herdrCell,
+			/agent_reply\(requestId, \.\.\.\)/,
+			`${name} herdr deliver cell obliges agent_reply(requestId, ...)`,
+		);
+		assert.match(
+			herdrCell,
+			/with status and report/,
+			`${name} herdr deliver cell requires status and report in the reply`,
+		);
+	}
 });
 
 test("104-SC-2: herdr pane resolution matches by stream name, never by pane_id", () => {
-  const drive = readPrompt("plan-drive.md");
-  const block = drive
-    .split(/^## /m)
-    .find((s) => s.startsWith("Manager resolution"));
-  assert.ok(block, "plan-drive.md carries the manager-resolution block");
-  assert.match(
-    block,
-    /match the entry whose name equals \$1\n\(the stream\)/,
-    "the name-match rule is stated in the resolution block"
-  );
-  assert.match(
-    block,
-    /Never match\non `pane_id` equality with \$1/,
-    "pane_id equality with $1 is named as never the match rule"
-  );
+	const drive = readPrompt("plan-drive.md");
+	const block = drive
+		.split(/^## /m)
+		.find((s) => s.startsWith("Manager resolution"));
+	assert.ok(block, "plan-drive.md carries the manager-resolution block");
+	assert.match(
+		block,
+		/match the entry whose name equals \$1\n\(the stream\)/,
+		"the name-match rule is stated in the resolution block",
+	);
+	assert.match(
+		block,
+		/Never match\non `pane_id` equality with \$1/,
+		"pane_id equality with $1 is named as never the match rule",
+	);
 });

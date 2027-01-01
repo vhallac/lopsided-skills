@@ -18,18 +18,18 @@ import { withStateLock } from "./extlock.mjs";
 
 /** Path of the session-replacement journal inside the mailbox dir namespace. */
 export function replacementsPath(mailboxDir) {
-  return join(mailboxDir, "ext", "session-replacements.json");
+	return join(mailboxDir, "ext", "session-replacements.json");
 }
 
 /** Load the replacement journal. Missing file means empty journal. */
 export async function loadReplacements(mailboxDir) {
-  try {
-    const raw = await readFile(replacementsPath(mailboxDir), "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+	try {
+		const raw = await readFile(replacementsPath(mailboxDir), "utf8");
+		const parsed = JSON.parse(raw);
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
 }
 
 /**
@@ -40,34 +40,37 @@ export async function loadReplacements(mailboxDir) {
  * required).
  */
 export async function recordReplacement({
-  mailboxDir,
-  paneName,
-  fromSessionId,
-  toSessionId,
-  now = new Date().toISOString(),
+	mailboxDir,
+	paneName,
+	fromSessionId,
+	toSessionId,
+	now = new Date().toISOString(),
 }) {
-  if (!paneName || typeof paneName !== "string") throw new TypeError("paneName required");
-  if (!fromSessionId || typeof fromSessionId !== "string") throw new TypeError("fromSessionId required");
-  if (!toSessionId || typeof toSessionId !== "string") throw new TypeError("toSessionId required");
-  const file = replacementsPath(mailboxDir);
-  // Read-modify-write is serialized under the ext-state lock (R1.F4):
-  // the journal is re-read UNDER the lock, never from a stale pre-lock copy.
-  return withStateLock(file, async () => {
-    const entries = await loadReplacements(mailboxDir);
-    entries.push({ paneName, from: fromSessionId, to: toSessionId, at: now });
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify(entries, null, 2) + "\n");
-    return entries[entries.length - 1];
-  });
+	if (!paneName || typeof paneName !== "string")
+		throw new TypeError("paneName required");
+	if (!fromSessionId || typeof fromSessionId !== "string")
+		throw new TypeError("fromSessionId required");
+	if (!toSessionId || typeof toSessionId !== "string")
+		throw new TypeError("toSessionId required");
+	const file = replacementsPath(mailboxDir);
+	// Read-modify-write is serialized under the ext-state lock (R1.F4):
+	// the journal is re-read UNDER the lock, never from a stale pre-lock copy.
+	return withStateLock(file, async () => {
+		const entries = await loadReplacements(mailboxDir);
+		entries.push({ paneName, from: fromSessionId, to: toSessionId, at: now });
+		await mkdir(dirname(file), { recursive: true });
+		await writeFile(file, JSON.stringify(entries, null, 2) + "\n");
+		return entries[entries.length - 1];
+	});
 }
 
 /** Latest replacement recorded for a pane, or null when none was recorded. */
 export async function latestReplacement(mailboxDir, paneName) {
-  const entries = await loadReplacements(mailboxDir);
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i].paneName === paneName) return entries[i];
-  }
-  return null;
+	const entries = await loadReplacements(mailboxDir);
+	for (let i = entries.length - 1; i >= 0; i--) {
+		if (entries[i].paneName === paneName) return entries[i];
+	}
+	return null;
 }
 
 /**
@@ -85,60 +88,71 @@ export async function latestReplacement(mailboxDir, paneName) {
  * settle its pre-restart requests.
  */
 export async function rebindRole({
-  mailboxDir,
-  role,
-  fromIdentity,
-  toIdentity,
-  runMailbox: runMailboxImpl = defaultRunMailbox,
+	mailboxDir,
+	role,
+	fromIdentity,
+	toIdentity,
+	runMailbox: runMailboxImpl = defaultRunMailbox,
 }) {
-  if (!mailboxDir) throw new TypeError("mailboxDir required");
-  if (role !== "requester" && role !== "worker") throw new TypeError(`invalid role "${role}"`);
-  // fromIdentity may be a single identity or a set — any membership matches
-  // (R2.F2: the mailbox is read once per role, not once per identity).
-  const fromSet = Array.isArray(fromIdentity) ? fromIdentity : [fromIdentity];
-  if (fromSet.length === 0 || !fromSet.every((id) => typeof id === "string" && id)) {
-    throw new TypeError("fromIdentity required");
-  }
-  if (!toIdentity || typeof toIdentity !== "string") throw new TypeError("toIdentity required");
-  const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
-  if (listed.code !== 0) {
-    throw new TypeError(`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`);
-  }
-  const ids = listed.stdout
-    .split("\n")
-    .map((line) => line.split("\t")[0].trim())
-    .filter(Boolean);
-  const rebound = [];
-  for (const requestId of ids) {
-    const shown = await runMailboxImpl({ mailboxDir, args: ["show", "--id", requestId] });
-    if (shown.code !== 0) continue;
-    let record;
-    try {
-      record = JSON.parse(shown.stdout);
-    } catch {
-      continue;
-    }
-    if (!fromSet.includes(record[role])) continue;
-    if (record.delivered) continue; // already delivered exactly once — leave it
-    const result = await runMailboxImpl({
-      mailboxDir,
-      args: ["rebind", "--id", requestId, `--${role}`, toIdentity],
-    });
-    // Exit 0 ("rebound ...") or the explicit already-bound no-op both mean
-    // the request is now bound to toIdentity; anything else is a failure.
-    if (
-      result.code === 0 &&
-      (result.stdout.startsWith("rebound ") || result.stdout.includes("already bound"))
-    ) {
-      rebound.push(requestId);
-    }
-  }
-  return { rebound };
+	if (!mailboxDir) throw new TypeError("mailboxDir required");
+	if (role !== "requester" && role !== "worker")
+		throw new TypeError(`invalid role "${role}"`);
+	// fromIdentity may be a single identity or a set — any membership matches
+	// (R2.F2: the mailbox is read once per role, not once per identity).
+	const fromSet = Array.isArray(fromIdentity) ? fromIdentity : [fromIdentity];
+	if (
+		fromSet.length === 0 ||
+		!fromSet.every((id) => typeof id === "string" && id)
+	) {
+		throw new TypeError("fromIdentity required");
+	}
+	if (!toIdentity || typeof toIdentity !== "string")
+		throw new TypeError("toIdentity required");
+	const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
+	if (listed.code !== 0) {
+		throw new TypeError(
+			`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`,
+		);
+	}
+	const ids = listed.stdout
+		.split("\n")
+		.map((line) => line.split("\t")[0].trim())
+		.filter(Boolean);
+	const rebound = [];
+	for (const requestId of ids) {
+		const shown = await runMailboxImpl({
+			mailboxDir,
+			args: ["show", "--id", requestId],
+		});
+		if (shown.code !== 0) continue;
+		let record;
+		try {
+			record = JSON.parse(shown.stdout);
+		} catch {
+			continue;
+		}
+		if (!fromSet.includes(record[role])) continue;
+		if (record.delivered) continue; // already delivered exactly once — leave it
+		const result = await runMailboxImpl({
+			mailboxDir,
+			args: ["rebind", "--id", requestId, `--${role}`, toIdentity],
+		});
+		// Exit 0 ("rebound ...") or the explicit already-bound no-op both mean
+		// the request is now bound to toIdentity; anything else is a failure.
+		if (
+			result.code === 0 &&
+			(result.stdout.startsWith("rebound ") ||
+				result.stdout.includes("already bound"))
+		) {
+			rebound.push(requestId);
+		}
+	}
+	return { rebound };
 }
 
 /** Requester-role rebind (kept for compatibility with existing callers). */
 export function rebindRequester(options) {
-  return rebindRole({ ...options, role: "requester" });
+	return rebindRole({ ...options, role: "requester" });
 }
 
 /**
@@ -164,40 +178,40 @@ export function rebindRequester(options) {
  * rebound).
  */
 export async function rebindPaneRequests({
-  mailboxDir,
-  paneName,
-  toIdentity,
-  runMailbox: runMailboxImpl = defaultRunMailbox,
+	mailboxDir,
+	paneName,
+	toIdentity,
+	runMailbox: runMailboxImpl = defaultRunMailbox,
 }) {
-  const entries = (await loadReplacements(mailboxDir)).filter(
-    (entry) => entry.paneName === paneName
-  );
-  if (entries.length === 0) return null;
-  const replacement = entries[entries.length - 1];
-  const target = toIdentity ?? replacement.to;
-  // Every prior from-identity reachable for this pane, journal order
-  // (oldest first) with duplicates dropped.
-  const fromIdentities = [...new Set(entries.map((entry) => entry.from))];
-  const rebound = [];
-  // The traversal itself is rebindRole's (R1.F3): one implementation of the
-  // list → show → filter → rebind walk for both callers. One rebindRole call
-  // per role with the full from-identity set (R2.F2): the mailbox list is
-  // read once per role (2 list calls total), not once per (role, identity)
-  // pair.
-  for (const role of ["requester", "worker"]) {
-    const { rebound: roleRebound } = await rebindRole({
-      mailboxDir,
-      role,
-      fromIdentity: fromIdentities,
-      toIdentity: target,
-      runMailbox: runMailboxImpl,
-    });
-    // A request whose registered identity matches in both roles (the pane
-    // requested from and replied on the same identity) is rebound twice —
-    // report it once (R1.F2).
-    for (const requestId of roleRebound) {
-      if (!rebound.includes(requestId)) rebound.push(requestId);
-    }
-  }
-  return { rebound, replacement: { ...replacement, to: target } };
+	const entries = (await loadReplacements(mailboxDir)).filter(
+		(entry) => entry.paneName === paneName,
+	);
+	if (entries.length === 0) return null;
+	const replacement = entries[entries.length - 1];
+	const target = toIdentity ?? replacement.to;
+	// Every prior from-identity reachable for this pane, journal order
+	// (oldest first) with duplicates dropped.
+	const fromIdentities = [...new Set(entries.map((entry) => entry.from))];
+	const rebound = [];
+	// The traversal itself is rebindRole's (R1.F3): one implementation of the
+	// list → show → filter → rebind walk for both callers. One rebindRole call
+	// per role with the full from-identity set (R2.F2): the mailbox list is
+	// read once per role (2 list calls total), not once per (role, identity)
+	// pair.
+	for (const role of ["requester", "worker"]) {
+		const { rebound: roleRebound } = await rebindRole({
+			mailboxDir,
+			role,
+			fromIdentity: fromIdentities,
+			toIdentity: target,
+			runMailbox: runMailboxImpl,
+		});
+		// A request whose registered identity matches in both roles (the pane
+		// requested from and replied on the same identity) is rebound twice —
+		// report it once (R1.F2).
+		for (const requestId of roleRebound) {
+			if (!rebound.includes(requestId)) rebound.push(requestId);
+		}
+	}
+	return { rebound, replacement: { ...replacement, to: target } };
 }

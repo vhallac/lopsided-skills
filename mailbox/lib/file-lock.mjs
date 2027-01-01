@@ -26,15 +26,15 @@ const LOCK_WAIT_MS = 5000;
 // by the locked body are never wrapped and propagate unchanged. `busy` is
 // true only for the wait-timeout busy rejection.
 export class LockAcquireError extends Error {
-  constructor(message, { busy = false, missing = false } = {}) {
-    super(message);
-    this.name = "LockAcquireError";
-    this.busy = busy;
-    // true only for a no-create open hitting a missing lock file; never set
-    // by spawn failures, so a missing binary cannot masquerade as a missing
-    // request.
-    this.missing = missing;
-  }
+	constructor(message, { busy = false, missing = false } = {}) {
+		super(message);
+		this.name = "LockAcquireError";
+		this.busy = busy;
+		// true only for a no-create open hitting a missing lock file; never set
+		// by spawn failures, so a missing binary cannot masquerade as a missing
+		// request.
+		this.missing = missing;
+	}
 }
 
 /** Run body() while holding an exclusive lock on lockPath.
@@ -52,35 +52,50 @@ export class LockAcquireError extends Error {
  * lazy creation (only after confirming the target record exists) is the
  * caller's retry with create=true.
  */
-export async function withFileLock(lockPath, body, { waitMs = LOCK_WAIT_MS, create = true } = {}) {
-  await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
-  let handle;
-  try {
-    handle = await fs.promises.open(lockPath, create ? "a" : "r");
-  } catch (err) {
-    if (!create && err.code === "ENOENT") {
-      // Missing lock file in no-create mode: distinguishable from every
-      // other acquisition failure, in particular a flock spawn failure.
-      throw new LockAcquireError(`lock file "${lockPath}" does not exist`, { missing: true });
-    }
-    throw new LockAcquireError(`cannot open lock file "${lockPath}": ${err.message}`);
-  }
-  try {
-    // fd passthrough: entry index 3 of stdio reaches the child as fd 3.
-    const acquired = await new Promise((resolve, reject) => {
-      const child = childProcess.spawn("flock", ["-x", "-w", String(Math.ceil(waitMs / 1000)), "3"], {
-        stdio: ["ignore", "ignore", "ignore", handle.fd],
-      });
-      child.on("error", reject);
-      child.on("close", (code) => resolve(code === 0));
-    }).catch((err) => {
-      throw new LockAcquireError(`cannot lock "${lockPath}": ${err.message}`);
-    });
-    if (!acquired) {
-      throw new LockAcquireError(`lock "${lockPath}" is busy (lock held); retry later`, { busy: true });
-    }
-    return await body();
-  } finally {
-    await handle.close().catch(() => {});
-  }
+export async function withFileLock(
+	lockPath,
+	body,
+	{ waitMs = LOCK_WAIT_MS, create = true } = {},
+) {
+	await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
+	let handle;
+	try {
+		handle = await fs.promises.open(lockPath, create ? "a" : "r");
+	} catch (err) {
+		if (!create && err.code === "ENOENT") {
+			// Missing lock file in no-create mode: distinguishable from every
+			// other acquisition failure, in particular a flock spawn failure.
+			throw new LockAcquireError(`lock file "${lockPath}" does not exist`, {
+				missing: true,
+			});
+		}
+		throw new LockAcquireError(
+			`cannot open lock file "${lockPath}": ${err.message}`,
+		);
+	}
+	try {
+		// fd passthrough: entry index 3 of stdio reaches the child as fd 3.
+		const acquired = await new Promise((resolve, reject) => {
+			const child = childProcess.spawn(
+				"flock",
+				["-x", "-w", String(Math.ceil(waitMs / 1000)), "3"],
+				{
+					stdio: ["ignore", "ignore", "ignore", handle.fd],
+				},
+			);
+			child.on("error", reject);
+			child.on("close", (code) => resolve(code === 0));
+		}).catch((err) => {
+			throw new LockAcquireError(`cannot lock "${lockPath}": ${err.message}`);
+		});
+		if (!acquired) {
+			throw new LockAcquireError(
+				`lock "${lockPath}" is busy (lock held); retry later`,
+				{ busy: true },
+			);
+		}
+		return await body();
+	} finally {
+		await handle.close().catch(() => {});
+	}
 }

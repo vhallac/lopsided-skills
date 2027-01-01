@@ -12,15 +12,15 @@ import { resolvePane } from "./identity.mjs";
 export const MAX_TIMEOUT_MS = 2147483647;
 
 export class WaitError extends Error {
-  constructor(message, { kind = "error" } = {}) {
-    super(message);
-    this.kind = kind; // "not-found" | "error"
-  }
+	constructor(message, { kind = "error" } = {}) {
+		super(message);
+		this.kind = kind; // "not-found" | "error"
+	}
 }
 
 function exitToKind(code) {
-  if (code === 4) return "not-found";
-  return "error";
+	if (code === 4) return "not-found";
+	return "error";
 }
 
 /**
@@ -29,18 +29,18 @@ function exitToKind(code) {
  * 30-second per-invocation timeout. The signal kills the child on abort.
  */
 async function defaultBlockUntilReply({
-  mailboxDir,
-  requestId,
-  timeoutMs,
-  signal,
-  runMailbox,
+	mailboxDir,
+	requestId,
+	timeoutMs,
+	signal,
+	runMailbox,
 }) {
-  return runMailbox({
-    mailboxDir,
-    args: ["watch", "--id", requestId, "--timeout", String(timeoutMs)],
-    timeoutMs: 0,
-    signal,
-  });
+	return runMailbox({
+		mailboxDir,
+		args: ["watch", "--id", requestId, "--timeout", String(timeoutMs)],
+		timeoutMs: 0,
+		signal,
+	});
 }
 
 /**
@@ -63,134 +63,148 @@ async function defaultBlockUntilReply({
  * Returns { status: "outcome", requestId, reply, delivered } on success.
  */
 export async function waitForOutcome({
-  mailboxDir,
-  requestId,
-  requesterIdentity,
-  timeoutMs = 30_000,
-  signal, // optional AbortSignal: aborting the wait cancels the WAIT (RC-3), never the request
-  runMailbox: runMailboxImpl = defaultRunMailbox,
-  blockUntilReplyImpl = defaultBlockUntilReply,
-  nowImpl = () => Date.now(),
+	mailboxDir,
+	requestId,
+	requesterIdentity,
+	timeoutMs = 30_000,
+	signal, // optional AbortSignal: aborting the wait cancels the WAIT (RC-3), never the request
+	runMailbox: runMailboxImpl = defaultRunMailbox,
+	blockUntilReplyImpl = defaultBlockUntilReply,
+	nowImpl = () => Date.now(),
 }) {
-  if (!mailboxDir) throw new WaitError("mailboxDir required");
-  if (!requestId || typeof requestId !== "string") {
-    throw new WaitError("requestId is required");
-  }
-  if (!requesterIdentity) {
-    throw new WaitError(
-      "requesterIdentity required (requester session identity or explicit fallback)",
-    );
-  }
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new WaitError("timeoutMs must be a non-negative number");
-  if (timeoutMs > MAX_TIMEOUT_MS) {
-    throw new WaitError("timeoutMs must not exceed 2147483647 ms (2^31-1)");
-  }
+	if (!mailboxDir) throw new WaitError("mailboxDir required");
+	if (!requestId || typeof requestId !== "string") {
+		throw new WaitError("requestId is required");
+	}
+	if (!requesterIdentity) {
+		throw new WaitError(
+			"requesterIdentity required (requester session identity or explicit fallback)",
+		);
+	}
+	if (!Number.isFinite(timeoutMs) || timeoutMs < 0)
+		throw new WaitError("timeoutMs must be a non-negative number");
+	if (timeoutMs > MAX_TIMEOUT_MS) {
+		throw new WaitError("timeoutMs must not exceed 2147483647 ms (2^31-1)");
+	}
 
-  // R1.F7: a hung mailbox child is killed by runMailbox's child timeout and
-  // surfaces here as a timed-out RequestError — map it to a WaitError so the
-  // wait's error vocabulary stays intact. Other rejections propagate unchanged.
-  const run = async (args, runSignal) => {
-    try {
-      return await runMailboxImpl({
-        mailboxDir,
-        args,
-        ...(runSignal ? { signal: runSignal } : {}),
-      });
-    } catch (err) {
-      if (err?.timedOut) throw new WaitError(err.message, { kind: "error" });
-      throw err;
-    }
-  };
+	// R1.F7: a hung mailbox child is killed by runMailbox's child timeout and
+	// surfaces here as a timed-out RequestError — map it to a WaitError so the
+	// wait's error vocabulary stays intact. Other rejections propagate unchanged.
+	const run = async (args, runSignal) => {
+		try {
+			return await runMailboxImpl({
+				mailboxDir,
+				args,
+				...(runSignal ? { signal: runSignal } : {}),
+			});
+		} catch (err) {
+			if (err?.timedOut) throw new WaitError(err.message, { kind: "error" });
+			throw err;
+		}
+	};
 
-  const showRecord = async () => {
-    const shown = await run(["show", "--id", requestId]);
-    if (shown.code !== 0) {
-      // Exit 4 = unknown request (decision 012). Anything else is unexpected.
-      const detail = (shown.stderr || shown.stdout).trim();
-      throw new WaitError(`mailbox show failed (exit ${shown.code}): ${detail}`, {
-        kind: exitToKind(shown.code),
-      });
-    }
-    try {
-      return JSON.parse(shown.stdout);
-    } catch {
-      throw new WaitError(`mailbox show returned unparsable output for ${requestId}`);
-    }
-  };
+	const showRecord = async () => {
+		const shown = await run(["show", "--id", requestId]);
+		if (shown.code !== 0) {
+			// Exit 4 = unknown request (decision 012). Anything else is unexpected.
+			const detail = (shown.stderr || shown.stdout).trim();
+			throw new WaitError(
+				`mailbox show failed (exit ${shown.code}): ${detail}`,
+				{
+					kind: exitToKind(shown.code),
+				},
+			);
+		}
+		try {
+			return JSON.parse(shown.stdout);
+		} catch {
+			throw new WaitError(
+				`mailbox show returned unparsable output for ${requestId}`,
+			);
+		}
+	};
 
-  const consumeRecord = async (record) => {
-    // Outcome persisted (EXT-2a: may predate the wait). Consume delivers it
-    // exactly once; a repeated consume is a mailbox-side no-op.
-    let consumed;
-    try {
-      consumed = await run([
-        "consume", "--id", requestId, "--requester", requesterIdentity,
-      ], signal);
-    } catch (err) {
-      if (signal?.aborted) return { status: "cancelled", requestId };
-      throw err;
-    }
-    if (signal?.aborted) return { status: "cancelled", requestId };
-    if (consumed.code !== 0) {
-      const detail = (consumed.stderr || consumed.stdout).trim();
-      throw new WaitError(`mailbox consume failed (exit ${consumed.code}): ${detail}`);
-    }
-    return {
-      status: "outcome",
-      requestId,
-      reply: record.reply,
-      delivered: record.delivered === true,
-    };
-  };
+	const consumeRecord = async (record) => {
+		// Outcome persisted (EXT-2a: may predate the wait). Consume delivers it
+		// exactly once; a repeated consume is a mailbox-side no-op.
+		let consumed;
+		try {
+			consumed = await run(
+				["consume", "--id", requestId, "--requester", requesterIdentity],
+				signal,
+			);
+		} catch (err) {
+			if (signal?.aborted) return { status: "cancelled", requestId };
+			throw err;
+		}
+		if (signal?.aborted) return { status: "cancelled", requestId };
+		if (consumed.code !== 0) {
+			const detail = (consumed.stderr || consumed.stdout).trim();
+			throw new WaitError(
+				`mailbox consume failed (exit ${consumed.code}): ${detail}`,
+			);
+		}
+		return {
+			status: "outcome",
+			requestId,
+			reply: record.reply,
+			delivered: record.delivered === true,
+		};
+	};
 
-  const deadline = nowImpl() + timeoutMs;
-  // RC-3: a cancelled wait returns without a result. Watch-abort/timeout paths
-  // do not consume; if consume is in flight, consumption may already have
-  // committed. The request is not cancelled, committed delivery is not rolled
-  // back, and a later wait returns the persisted outcome without another
-  // delivery; otherwise the request remains pending.
-  if (signal?.aborted) return { status: "cancelled", requestId };
-  let record = await showRecord();
-  if (signal?.aborted) return { status: "cancelled", requestId };
-  if (record.reply) return consumeRecord(record);
+	const deadline = nowImpl() + timeoutMs;
+	// RC-3: a cancelled wait returns without a result. Watch-abort/timeout paths
+	// do not consume; if consume is in flight, consumption may already have
+	// committed. The request is not cancelled, committed delivery is not rolled
+	// back, and a later wait returns the persisted outcome without another
+	// delivery; otherwise the request remains pending.
+	if (signal?.aborted) return { status: "cancelled", requestId };
+	let record = await showRecord();
+	if (signal?.aborted) return { status: "cancelled", requestId };
+	if (record.reply) return consumeRecord(record);
 
-  const remaining = deadline - nowImpl();
-  if (remaining <= 0) {
-    // EXT-4c: "no outcome yet" WITHOUT consuming — the request stays pending.
-    return { status: "timeout", requestId };
-  }
+	const remaining = deadline - nowImpl();
+	if (remaining <= 0) {
+		// EXT-4c: "no outcome yet" WITHOUT consuming — the request stays pending.
+		return { status: "timeout", requestId };
+	}
 
-  let watched;
-  try {
-    watched = await blockUntilReplyImpl({
-      mailboxDir,
-      requestId,
-      timeoutMs: remaining,
-      signal,
-      runMailbox: runMailboxImpl,
-    });
-  } catch (err) {
-    if (signal?.aborted) return { status: "cancelled", requestId };
-    if (err?.timedOut) throw new WaitError(err.message, { kind: "error" });
-    throw err;
-  }
-  if (signal?.aborted) return { status: "cancelled", requestId };
-  if (watched?.code !== 0 && watched?.code !== 5) {
-    const detail = (watched?.stderr || watched?.stdout || "").trim();
-    throw new WaitError(`mailbox watch failed (exit ${watched?.code}): ${detail}`, {
-      kind: exitToKind(watched?.code),
-    });
-  }
+	let watched;
+	try {
+		watched = await blockUntilReplyImpl({
+			mailboxDir,
+			requestId,
+			timeoutMs: remaining,
+			signal,
+			runMailbox: runMailboxImpl,
+		});
+	} catch (err) {
+		if (signal?.aborted) return { status: "cancelled", requestId };
+		if (err?.timedOut) throw new WaitError(err.message, { kind: "error" });
+		throw err;
+	}
+	if (signal?.aborted) return { status: "cancelled", requestId };
+	if (watched?.code !== 0 && watched?.code !== 5) {
+		const detail = (watched?.stderr || watched?.stdout || "").trim();
+		throw new WaitError(
+			`mailbox watch failed (exit ${watched?.code}): ${detail}`,
+			{
+				kind: exitToKind(watched?.code),
+			},
+		);
+	}
 
-  // The final show settles reply-versus-deadline races and keeps consume/error
-  // handling on the existing path. A watch timeout is not consumed.
-  record = await showRecord();
-  if (signal?.aborted) return { status: "cancelled", requestId };
-  if (record.reply) return consumeRecord(record);
-  if (watched.code === 5 || nowImpl() >= deadline) {
-    return { status: "timeout", requestId };
-  }
-  throw new WaitError(`mailbox watch returned without a reply for ${requestId}`);
+	// The final show settles reply-versus-deadline races and keeps consume/error
+	// handling on the existing path. A watch timeout is not consumed.
+	record = await showRecord();
+	if (signal?.aborted) return { status: "cancelled", requestId };
+	if (record.reply) return consumeRecord(record);
+	if (watched.code === 5 || nowImpl() >= deadline) {
+		return { status: "timeout", requestId };
+	}
+	throw new WaitError(
+		`mailbox watch returned without a reply for ${requestId}`,
+	);
 }
 
 /**
@@ -199,17 +213,17 @@ export async function waitForOutcome({
  * (decision 015) when the pane is unbound — no silent "anonymous" fallback.
  */
 export async function resolveRequesterIdentity({ mailboxDir, paneName }) {
-  if (!mailboxDir) throw new WaitError("mailboxDir required");
-  if (!paneName) {
-    throw new WaitError(
-      "requester identity required: no pane name (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID) is set for this pane; the agent must run in a pane that has started before it can wait",
-    );
-  }
-  const own = await resolvePane({ mailboxDir, paneName });
-  if (!own?.sessionId) {
-    throw new WaitError(
-      `requester identity required: pane "${paneName}" has no bound session identity; the agent must run in a pane that has started (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID set) before it can wait`,
-    );
-  }
-  return own.sessionId;
+	if (!mailboxDir) throw new WaitError("mailboxDir required");
+	if (!paneName) {
+		throw new WaitError(
+			"requester identity required: no pane name (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID) is set for this pane; the agent must run in a pane that has started before it can wait",
+		);
+	}
+	const own = await resolvePane({ mailboxDir, paneName });
+	if (!own?.sessionId) {
+		throw new WaitError(
+			`requester identity required: pane "${paneName}" has no bound session identity; the agent must run in a pane that has started (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID set) before it can wait`,
+		);
+	}
+	return own.sessionId;
 }

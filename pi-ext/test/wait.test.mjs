@@ -12,57 +12,73 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bindPane } from "../agent-mailbox/identity.mjs";
-import { dispatchRequest, MAILBOX_CLI, runMailbox } from "../agent-mailbox/request.mjs";
+import {
+	dispatchRequest,
+	MAILBOX_CLI,
+	runMailbox,
+} from "../agent-mailbox/request.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
-import { waitForOutcome, WaitError, resolveRequesterIdentity } from "../agent-mailbox/wait.mjs";
+import {
+	waitForOutcome,
+	WaitError,
+	resolveRequesterIdentity,
+} from "../agent-mailbox/wait.mjs";
 
 async function setup() {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
-  await bindPane({ mailboxDir, paneName: "worker-b", sessionId: "sess-worker-b" });
-  const { requestId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-b",
-    instruction: "run the acceptance checks",
-    requesterIdentity: "sess-requester-a",
-  });
-  return { mailboxDir, requestId };
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
+	await bindPane({
+		mailboxDir,
+		paneName: "worker-b",
+		sessionId: "sess-worker-b",
+	});
+	const { requestId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-b",
+		instruction: "run the acceptance checks",
+		requesterIdentity: "sess-requester-a",
+	});
+	return { mailboxDir, requestId };
 }
 
 async function startLockHolder(mailboxDir, requestId) {
-  const storeUrl = new URL("../../mailbox/lib/store.mjs", import.meta.url).href;
-  const holder = spawn(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `
+	const storeUrl = new URL("../../mailbox/lib/store.mjs", import.meta.url).href;
+	const holder = spawn(
+		process.execPath,
+		[
+			"--input-type=module",
+			"-e",
+			`
         import { withLock } from ${JSON.stringify(storeUrl)};
         await withLock(${JSON.stringify(mailboxDir)}, ${JSON.stringify(requestId)}, async () => {
           console.log("locked");
           await new Promise((resolve) => process.stdin.once("data", resolve));
         });
       `,
-    ],
-    { stdio: ["pipe", "pipe", "pipe"] },
-  );
-  let stderr = "";
-  holder.stderr.on("data", (chunk) => {
-    stderr += chunk;
-  });
-  const exited = new Promise((resolve) => holder.once("exit", resolve));
-  await new Promise((resolve, reject) => {
-    holder.stdout.once("data", resolve);
-    holder.once("error", reject);
-    holder.once("exit", (code) => {
-      reject(new Error("lock holder exited before locking (" + code + "): " + stderr));
-    });
-  });
-  return {
-    release: async () => {
-      holder.stdin.end("release");
-      await exited;
-    },
-  };
+		],
+		{ stdio: ["pipe", "pipe", "pipe"] },
+	);
+	let stderr = "";
+	holder.stderr.on("data", (chunk) => {
+		stderr += chunk;
+	});
+	const exited = new Promise((resolve) => holder.once("exit", resolve));
+	await new Promise((resolve, reject) => {
+		holder.stdout.once("data", resolve);
+		holder.once("error", reject);
+		holder.once("exit", (code) => {
+			reject(
+				new Error(
+					"lock holder exited before locking (" + code + "): " + stderr,
+				),
+			);
+		});
+	});
+	return {
+		release: async () => {
+			holder.stdin.end("release");
+			await exited;
+		},
+	};
 }
 
 // Test-owned fork wrapper (PR145 R3.F3; handshake updated for the flock
@@ -96,51 +112,57 @@ await import(pathToFileURL(cliPath).href);
 `;
 
 async function writeWrapper(mailboxDir) {
-  const wrapperPath = join(mailboxDir, "consume-wrapper.mjs");
-  await writeFile(wrapperPath, WRAPPER_SOURCE, "utf8");
-  return wrapperPath;
+	const wrapperPath = join(mailboxDir, "consume-wrapper.mjs");
+	await writeFile(wrapperPath, WRAPPER_SOURCE, "utf8");
+	return wrapperPath;
 }
 
 /** Spawn the CLI through the wrapper fork; resolves { code, stdout, stderr }
  * like runMailbox, and exposes lockWait — settled on the child's first
  * request-lock flock attempt over IPC (the SC-1/SC-3 handshake). */
-function spawnConsumeViaWrapper({ mailboxDir, args, wrapperPath, extraEnv = {}, signal }) {
-  let notifyLockWait;
-  const lockWait = new Promise((resolve) => {
-    notifyLockWait = resolve;
-  });
-  const done = new Promise((resolve, reject) => {
-    const child = fork(wrapperPath, args, {
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-      env: {
-        ...process.env,
-        MAILBOX_DIR: mailboxDir,
-        MAILBOX_WRAPPER_CLI: MAILBOX_CLI,
-        ...extraEnv,
-      },
-    });
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    let onAbort;
-    const finish = (fn, value) => {
-      if (settled) return;
-      settled = true;
-      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-      fn(value);
-    };
-    onAbort = () => child.kill("SIGKILL");
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("message", (msg) => {
-      if (msg?.type === "lock-wait") notifyLockWait();
-    });
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
-    child.on("error", (err) => finish(reject, err));
-    child.on("close", (code) => finish(resolve, { code, stdout, stderr }));
-  });
-  return { done, lockWait };
+function spawnConsumeViaWrapper({
+	mailboxDir,
+	args,
+	wrapperPath,
+	extraEnv = {},
+	signal,
+}) {
+	let notifyLockWait;
+	const lockWait = new Promise((resolve) => {
+		notifyLockWait = resolve;
+	});
+	const done = new Promise((resolve, reject) => {
+		const child = fork(wrapperPath, args, {
+			stdio: ["ignore", "pipe", "pipe", "ipc"],
+			env: {
+				...process.env,
+				MAILBOX_DIR: mailboxDir,
+				MAILBOX_WRAPPER_CLI: MAILBOX_CLI,
+				...extraEnv,
+			},
+		});
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		let onAbort;
+		const finish = (fn, value) => {
+			if (settled) return;
+			settled = true;
+			if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+			fn(value);
+		};
+		onAbort = () => child.kill("SIGKILL");
+		if (signal?.aborted) onAbort();
+		else signal?.addEventListener("abort", onAbort, { once: true });
+		child.on("message", (msg) => {
+			if (msg?.type === "lock-wait") notifyLockWait();
+		});
+		child.stdout.on("data", (d) => (stdout += d));
+		child.stderr.on("data", (d) => (stderr += d));
+		child.on("error", (err) => finish(reject, err));
+		child.on("close", (code) => finish(resolve, { code, stdout, stderr }));
+	});
+	return { done, lockWait };
 }
 
 /**
@@ -180,72 +202,83 @@ function spawnConsumeViaWrapper({ mailboxDir, args, wrapperPath, extraEnv = {}, 
  *   And repeated consumption does not create another delivered attempt
  */
 test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  let releaseReply;
-  const replyGate = new Promise((resolve) => {
-    releaseReply = resolve;
-  });
-  let notifyWatchStarted;
-  const watchStarted = new Promise((resolve) => {
-    notifyWatchStarted = resolve;
-  });
-  let completed = false;
-  let watchCalls = 0;
-  const waitPromise = waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-    blockUntilReplyImpl: async ({ timeoutMs }) => {
-      watchCalls += 1;
-      assert.ok(timeoutMs > 0 && timeoutMs <= 5_000);
-      notifyWatchStarted();
-      await replyGate;
-      await replyOutcome({
-        mailboxDir,
-        requestId,
-        status: "DONE",
-        report: "checks pass, 17/17",
-        workerIdentity: "sess-worker-b",
-      });
-      return { code: 0, stdout: "", stderr: "" };
-    },
-  });
-  waitPromise.then(
-    () => {
-      completed = true;
-    },
-    () => {
-      completed = true;
-    },
-  );
-  await watchStarted;
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(completed, false, "wait must remain blocked until the reply gate opens");
-  releaseReply();
-  const result = await waitPromise;
+	let releaseReply;
+	const replyGate = new Promise((resolve) => {
+		releaseReply = resolve;
+	});
+	let notifyWatchStarted;
+	const watchStarted = new Promise((resolve) => {
+		notifyWatchStarted = resolve;
+	});
+	let completed = false;
+	let watchCalls = 0;
+	const waitPromise = waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+		blockUntilReplyImpl: async ({ timeoutMs }) => {
+			watchCalls += 1;
+			assert.ok(timeoutMs > 0 && timeoutMs <= 5_000);
+			notifyWatchStarted();
+			await replyGate;
+			await replyOutcome({
+				mailboxDir,
+				requestId,
+				status: "DONE",
+				report: "checks pass, 17/17",
+				workerIdentity: "sess-worker-b",
+			});
+			return { code: 0, stdout: "", stderr: "" };
+		},
+	});
+	waitPromise.then(
+		() => {
+			completed = true;
+		},
+		() => {
+			completed = true;
+		},
+	);
+	await watchStarted;
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(
+		completed,
+		false,
+		"wait must remain blocked until the reply gate opens",
+	);
+	releaseReply();
+	const result = await waitPromise;
 
-  assert.equal(watchCalls, 1);
-  assert.equal(result.status, "outcome");
-  assert.equal(result.reply.status, "DONE");
-  assert.equal(result.reply.report, "checks pass, 17/17");
+	assert.equal(watchCalls, 1);
+	assert.equal(result.status, "outcome");
+	assert.equal(result.reply.status, "DONE");
+	assert.equal(result.reply.report, "checks pass, 17/17");
 
-  // Repeated consumption on the blocked-wait path remains exactly once.
-  const repeated = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-  });
-  assert.equal(repeated.status, "outcome");
-  assert.equal(repeated.reply.status, "DONE");
+	// Repeated consumption on the blocked-wait path remains exactly once.
+	const repeated = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+	});
+	assert.equal(repeated.status, "outcome");
+	assert.equal(repeated.reply.status, "DONE");
 
-  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  const record = JSON.parse(show.stdout);
-  assert.equal(record.delivered, true);
-  assert.equal(record.deliveryAttempts.at(-1).requester, "sess-requester-a");
-  assert.equal(record.deliveryAttempts.filter((attempt) => attempt.result === "delivered").length, 1);
+	const show = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	const record = JSON.parse(show.stdout);
+	assert.equal(record.delivered, true);
+	assert.equal(record.deliveryAttempts.at(-1).requester, "sess-requester-a");
+	assert.equal(
+		record.deliveryAttempts.filter((attempt) => attempt.result === "delivered")
+			.length,
+		1,
+	);
 });
 
 /**
@@ -273,28 +306,30 @@ test("SC-2/2: wait uses one block-until-reply watcher and returns the outcome", 
  *   Then the outcome is returned immediately without blocking
  */
 test("EXT-2/EXT-2a: outcome persisted before the wait returns immediately, first probe", async () => {
-  const { mailboxDir, requestId } = await setup();
-  await replyOutcome({
-    mailboxDir,
-    requestId,
-    status: "NEEDS_INPUT",
-    report: "need the OAS file path",
-    workerIdentity: "sess-worker-b",
-  });
+	const { mailboxDir, requestId } = await setup();
+	await replyOutcome({
+		mailboxDir,
+		requestId,
+		status: "NEEDS_INPUT",
+		report: "need the OAS file path",
+		workerIdentity: "sess-worker-b",
+	});
 
-  const result = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-    blockUntilReplyImpl: async () => {
-      assert.fail("EXT-2a: no watcher may start when the outcome is already persisted");
-    },
-  });
+	const result = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+		blockUntilReplyImpl: async () => {
+			assert.fail(
+				"EXT-2a: no watcher may start when the outcome is already persisted",
+			);
+		},
+	});
 
-  assert.equal(result.status, "outcome");
-  assert.equal(result.reply.status, "NEEDS_INPUT");
-  assert.equal(result.delivered, false); // not yet delivered when first seen
+	assert.equal(result.status, "outcome");
+	assert.equal(result.reply.status, "NEEDS_INPUT");
+	assert.equal(result.delivered, false); // not yet delivered when first seen
 });
 
 /**
@@ -326,45 +361,48 @@ test("EXT-2/EXT-2a: outcome persisted before the wait returns immediately, first
  *   And the request remains pending without being consumed
  */
 test("EXT-4/EXT-4c: timeout returns no-outcome without consuming; a later wait still gets the outcome", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  let watchTimeoutMs;
-  const timedOut = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-    blockUntilReplyImpl: async ({ timeoutMs }) => {
-      watchTimeoutMs = timeoutMs;
-      return { code: 5, stdout: "", stderr: "watch timed out" };
-    },
-  });
-  assert.equal(timedOut.status, "timeout");
-  assert.ok(watchTimeoutMs > 0 && watchTimeoutMs <= 5_000);
+	let watchTimeoutMs;
+	const timedOut = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+		blockUntilReplyImpl: async ({ timeoutMs }) => {
+			watchTimeoutMs = timeoutMs;
+			return { code: 5, stdout: "", stderr: "watch timed out" };
+		},
+	});
+	assert.equal(timedOut.status, "timeout");
+	assert.ok(watchTimeoutMs > 0 && watchTimeoutMs <= 5_000);
 
-  // No consume happened: the record is still undelivered and reply-less.
-  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  const record = JSON.parse(show.stdout);
-  assert.equal(record.reply, null);
-  assert.equal(record.delivered, false);
-  assert.deepEqual(record.deliveryAttempts, []);
+	// No consume happened: the record is still undelivered and reply-less.
+	const show = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	const record = JSON.parse(show.stdout);
+	assert.equal(record.reply, null);
+	assert.equal(record.delivered, false);
+	assert.deepEqual(record.deliveryAttempts, []);
 
-  // Later, B replies; the subsequent wait still receives the outcome.
-  await replyOutcome({
-    mailboxDir,
-    requestId,
-    status: "DONE",
-    report: "late but delivered",
-    workerIdentity: "sess-worker-b",
-  });
-  const second = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-  });
-  assert.equal(second.status, "outcome");
-  assert.equal(second.reply.report, "late but delivered");
+	// Later, B replies; the subsequent wait still receives the outcome.
+	await replyOutcome({
+		mailboxDir,
+		requestId,
+		status: "DONE",
+		report: "late but delivered",
+		workerIdentity: "sess-worker-b",
+	});
+	const second = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+	});
+	assert.equal(second.status, "outcome");
+	assert.equal(second.reply.report, "late but delivered");
 });
 
 /**
@@ -377,113 +415,128 @@ test("EXT-4/EXT-4c: timeout returns no-outcome without consuming; a later wait s
  *   And the request stays pending and unconsumed
  */
 test("issue-144 EXT-4: abort during a real watch returns cancelled without consume", async () => {
-  const { mailboxDir, requestId } = await setup();
-  const controller = new AbortController();
-  let notifyWatchStarted;
-  const watchStarted = new Promise((resolve) => {
-    notifyWatchStarted = resolve;
-  });
-  let watchOptions;
-  let watchCalls = 0;
-  const notifyingRunner = (options) => {
-    if (options.args[0] === "watch") {
-      watchCalls += 1;
-      watchOptions = options;
-      notifyWatchStarted();
-    }
-    return runMailbox(options);
-  };
+	const { mailboxDir, requestId } = await setup();
+	const controller = new AbortController();
+	let notifyWatchStarted;
+	const watchStarted = new Promise((resolve) => {
+		notifyWatchStarted = resolve;
+	});
+	let watchOptions;
+	let watchCalls = 0;
+	const notifyingRunner = (options) => {
+		if (options.args[0] === "watch") {
+			watchCalls += 1;
+			watchOptions = options;
+			notifyWatchStarted();
+		}
+		return runMailbox(options);
+	};
 
-  const waitPromise = waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-    signal: controller.signal,
-    runMailbox: notifyingRunner,
-  });
-  await watchStarted;
-  assert.equal(watchOptions.timeoutMs, 0, "watch must exempt the ordinary child timeout");
-  const abortedAt = Date.now();
-  controller.abort();
-  const result = await waitPromise;
+	const waitPromise = waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+		signal: controller.signal,
+		runMailbox: notifyingRunner,
+	});
+	await watchStarted;
+	assert.equal(
+		watchOptions.timeoutMs,
+		0,
+		"watch must exempt the ordinary child timeout",
+	);
+	const abortedAt = Date.now();
+	controller.abort();
+	const result = await waitPromise;
 
-  assert.ok(Date.now() - abortedAt < 2_000, "abort must kill the watcher instead of waiting for its deadline");
-  assert.equal(watchCalls, 1);
-  assert.equal(result.status, "cancelled");
-  assert.equal(result.reply, undefined);
-  const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  const record = JSON.parse(shown.stdout);
-  assert.equal(record.state, "dispatched");
-  assert.equal(record.reply, null);
-  assert.deepEqual(record.deliveryAttempts, []);
+	assert.ok(
+		Date.now() - abortedAt < 2_000,
+		"abort must kill the watcher instead of waiting for its deadline",
+	);
+	assert.equal(watchCalls, 1);
+	assert.equal(result.status, "cancelled");
+	assert.equal(result.reply, undefined);
+	const shown = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	const record = JSON.parse(shown.stdout);
+	assert.equal(record.state, "dispatched");
+	assert.equal(record.reply, null);
+	assert.deepEqual(record.deliveryAttempts, []);
 });
 
 test("wait consumes exactly once: repeated waits on the same delivered outcome are a mailbox no-op", async () => {
-  const { mailboxDir, requestId } = await setup();
-  await replyOutcome({
-    mailboxDir,
-    requestId,
-    status: "FAILED",
-    report: "boom",
-    workerIdentity: "sess-worker-b",
-  });
+	const { mailboxDir, requestId } = await setup();
+	await replyOutcome({
+		mailboxDir,
+		requestId,
+		status: "FAILED",
+		report: "boom",
+		workerIdentity: "sess-worker-b",
+	});
 
-  const first = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-  });
-  assert.equal(first.reply.status, "FAILED");
+	const first = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+	});
+	assert.equal(first.reply.status, "FAILED");
 
-  const second = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-  });
-  assert.equal(second.reply.status, "FAILED");
-  assert.equal(second.delivered, true);
+	const second = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+	});
+	assert.equal(second.reply.status, "FAILED");
+	assert.equal(second.delivered, true);
 
-  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  const record = JSON.parse(show.stdout);
-  const deliveries = record.deliveryAttempts.filter((a) => a.result === "delivered");
-  assert.equal(deliveries.length, 1); // exactly-once delivery, no duplicates
+	const show = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	const record = JSON.parse(show.stdout);
+	const deliveries = record.deliveryAttempts.filter(
+		(a) => a.result === "delivered",
+	);
+	assert.equal(deliveries.length, 1); // exactly-once delivery, no duplicates
 });
 
 test("wait on an unknown requestId surfaces the mailbox not-found rejection", async () => {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
-  await assert.rejects(
-    waitForOutcome({
-      mailboxDir,
-      requestId: "req-unknown",
-      requesterIdentity: "sess-requester-a",
-      timeoutMs: 100,
-    }),
-    (err) => err instanceof WaitError && err.kind === "not-found",
-  );
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
+	await assert.rejects(
+		waitForOutcome({
+			mailboxDir,
+			requestId: "req-unknown",
+			requesterIdentity: "sess-requester-a",
+			timeoutMs: 100,
+		}),
+		(err) => err instanceof WaitError && err.kind === "not-found",
+	);
 });
 
 // R1.F2: anonymous fail-fast — no pane name, or a pane without a bound
 // session identity, rejects instead of proceeding as "anonymous".
 test("resolveRequesterIdentity fails fast for unbound panes", async () => {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
-  await assert.rejects(
-    resolveRequesterIdentity({ mailboxDir, paneName: null }),
-    (err) => err instanceof WaitError && /no pane name/.test(err.message),
-  );
-  await assert.rejects(
-    resolveRequesterIdentity({ mailboxDir, paneName: "nobody" }),
-    (err) =>
-      err instanceof WaitError &&
-      /pane "nobody" has no bound session identity/.test(err.message),
-  );
-  await bindPane({ mailboxDir, paneName: "pane-a", sessionId: "sess-a" });
-  assert.equal(
-    await resolveRequesterIdentity({ mailboxDir, paneName: "pane-a" }),
-    "sess-a",
-  );
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
+	await assert.rejects(
+		resolveRequesterIdentity({ mailboxDir, paneName: null }),
+		(err) => err instanceof WaitError && /no pane name/.test(err.message),
+	);
+	await assert.rejects(
+		resolveRequesterIdentity({ mailboxDir, paneName: "nobody" }),
+		(err) =>
+			err instanceof WaitError &&
+			/pane "nobody" has no bound session identity/.test(err.message),
+	);
+	await bindPane({ mailboxDir, paneName: "pane-a", sessionId: "sess-a" });
+	assert.equal(
+		await resolveRequesterIdentity({ mailboxDir, paneName: "pane-a" }),
+		"sess-a",
+	);
 });
 
 /**
@@ -495,33 +548,38 @@ test("resolveRequesterIdentity fails fast for unbound panes", async () => {
  *     RequestError, and other injected rejections still propagate unchanged
  */
 test("R1.F7: waitForOutcome surfaces a timed-out child as WaitError; other rejections propagate", async () => {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-wait-"));
 
-  const timeoutErr = new Error("mailbox show timed out after 30000ms; the child process was killed");
-  timeoutErr.timedOut = true;
-  await assert.rejects(
-    waitForOutcome({
-      mailboxDir,
-      requestId: "req-1",
-      requesterIdentity: "sess-a",
-      runMailbox: async () => {
-        throw timeoutErr;
-      },
-    }),
-    (err) => err instanceof WaitError && err.kind === "error" && /timed out/.test(err.message),
-  );
+	const timeoutErr = new Error(
+		"mailbox show timed out after 30000ms; the child process was killed",
+	);
+	timeoutErr.timedOut = true;
+	await assert.rejects(
+		waitForOutcome({
+			mailboxDir,
+			requestId: "req-1",
+			requesterIdentity: "sess-a",
+			runMailbox: async () => {
+				throw timeoutErr;
+			},
+		}),
+		(err) =>
+			err instanceof WaitError &&
+			err.kind === "error" &&
+			/timed out/.test(err.message),
+	);
 
-  await assert.rejects(
-    waitForOutcome({
-      mailboxDir,
-      requestId: "req-1",
-      requesterIdentity: "sess-a",
-      runMailbox: async () => {
-        throw new Error("boom");
-      },
-    }),
-    (err) => !(err instanceof WaitError) && /boom/.test(err.message),
-  );
+	await assert.rejects(
+		waitForOutcome({
+			mailboxDir,
+			requestId: "req-1",
+			requesterIdentity: "sess-a",
+			runMailbox: async () => {
+				throw new Error("boom");
+			},
+		}),
+		(err) => !(err instanceof WaitError) && /boom/.test(err.message),
+	);
 });
 
 /**
@@ -534,23 +592,23 @@ test("R1.F7: waitForOutcome surfaces a timed-out child as WaitError; other rejec
  *   And no real multi-day wait is required
  */
 test("R1.F3: waitForOutcome accepts the maximum injectable timeout boundary", async () => {
-  const { mailboxDir, requestId } = await setup();
-  let observedTimeout;
+	const { mailboxDir, requestId } = await setup();
+	let observedTimeout;
 
-  const result = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 2147483647,
-    nowImpl: () => 0,
-    blockUntilReplyImpl: async ({ timeoutMs }) => {
-      observedTimeout = timeoutMs;
-      return { code: 5, stdout: "", stderr: "watch timed out" };
-    },
-  });
+	const result = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 2147483647,
+		nowImpl: () => 0,
+		blockUntilReplyImpl: async ({ timeoutMs }) => {
+			observedTimeout = timeoutMs;
+			return { code: 5, stdout: "", stderr: "watch timed out" };
+		},
+	});
 
-  assert.equal(result.status, "timeout");
-  assert.equal(observedTimeout, 2147483647);
+	assert.equal(result.status, "timeout");
+	assert.equal(observedTimeout, 2147483647);
 });
 
 /**
@@ -563,24 +621,24 @@ test("R1.F3: waitForOutcome accepts the maximum injectable timeout boundary", as
  *   And no real multi-day wait is required
  */
 test("R1.F3: waitForOutcome rejects above the maximum before watcher start", async () => {
-  const { mailboxDir, requestId } = await setup();
-  let watcherStarted = false;
+	const { mailboxDir, requestId } = await setup();
+	let watcherStarted = false;
 
-  await assert.rejects(
-    waitForOutcome({
-      mailboxDir,
-      requestId,
-      requesterIdentity: "sess-requester-a",
-      timeoutMs: 2147483648,
-      nowImpl: () => 0,
-      blockUntilReplyImpl: async () => {
-        watcherStarted = true;
-        return { code: 5, stdout: "", stderr: "watch timed out" };
-      },
-    }),
-    (err) => err instanceof WaitError && /2147483647/.test(err.message),
-  );
-  assert.equal(watcherStarted, false);
+	await assert.rejects(
+		waitForOutcome({
+			mailboxDir,
+			requestId,
+			requesterIdentity: "sess-requester-a",
+			timeoutMs: 2147483648,
+			nowImpl: () => 0,
+			blockUntilReplyImpl: async () => {
+				watcherStarted = true;
+				return { code: 5, stdout: "", stderr: "watch timed out" };
+			},
+		}),
+		(err) => err instanceof WaitError && /2147483647/.test(err.message),
+	);
+	assert.equal(watcherStarted, false);
 });
 
 /**
@@ -598,78 +656,88 @@ test("R1.F3: waitForOutcome rejects above the maximum before watcher start", asy
  *   And no delivered attempt is recorded
  */
 test("issue-146 SC-1: abort while consume is blocked before commitment", async () => {
-  const { mailboxDir, requestId } = await setup();
-  await replyOutcome({
-    mailboxDir,
-    requestId,
-    status: "DONE",
-    report: "blocked consume",
-    workerIdentity: "sess-worker-b",
-  });
-  const holder = await startLockHolder(mailboxDir, requestId);
-  const controller = new AbortController();
-  const wrapperPath = await writeWrapper(mailboxDir);
-  let notifyConsume;
-  let rejectConsume;
-  const consumeSpawned = new Promise((resolve, reject) => {
-    notifyConsume = resolve;
-    rejectConsume = reject;
-  });
-  const runWithWrapper = async (options) => {
-    if (options.args[0] !== "consume") return runMailbox(options);
-    try {
-      const spawned = spawnConsumeViaWrapper({
-        mailboxDir,
-        args: options.args,
-        wrapperPath,
-        signal: options.signal,
-      });
-      notifyConsume(spawned);
-      return spawned.done;
-    } catch (err) {
-      rejectConsume(err);
-      throw err;
-    }
-  };
-  let waitPromise;
-  try {
-    waitPromise = waitForOutcome({
-      mailboxDir,
-      requestId,
-      requesterIdentity: "sess-requester-a",
-      timeoutMs: 5_000,
-      signal: controller.signal,
-      runMailbox: runWithWrapper,
-    });
-    waitPromise.catch(() => {});
-    const consumeRun = await consumeSpawned;
-    await Promise.race([
-      consumeRun.lockWait,
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("SC-1: consume child never confirmed lock wait")), 2_000),
-      ),
-    ]);
-    controller.abort();
-    let timer;
-    const earlyResult = await Promise.race([
-      waitPromise,
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), 2_000);
-      }),
-    ]);
-    clearTimeout(timer);
-    assert.ok(earlyResult, "SC-1: wait did not settle cancelled before lock release");
-    assert.equal(earlyResult.status, "cancelled");
-    assert.equal(earlyResult.reply, undefined);
-  } finally {
-    await holder.release();
-    if (waitPromise) await waitPromise.catch(() => {});
-  }
+	const { mailboxDir, requestId } = await setup();
+	await replyOutcome({
+		mailboxDir,
+		requestId,
+		status: "DONE",
+		report: "blocked consume",
+		workerIdentity: "sess-worker-b",
+	});
+	const holder = await startLockHolder(mailboxDir, requestId);
+	const controller = new AbortController();
+	const wrapperPath = await writeWrapper(mailboxDir);
+	let notifyConsume;
+	let rejectConsume;
+	const consumeSpawned = new Promise((resolve, reject) => {
+		notifyConsume = resolve;
+		rejectConsume = reject;
+	});
+	const runWithWrapper = async (options) => {
+		if (options.args[0] !== "consume") return runMailbox(options);
+		try {
+			const spawned = spawnConsumeViaWrapper({
+				mailboxDir,
+				args: options.args,
+				wrapperPath,
+				signal: options.signal,
+			});
+			notifyConsume(spawned);
+			return spawned.done;
+		} catch (err) {
+			rejectConsume(err);
+			throw err;
+		}
+	};
+	let waitPromise;
+	try {
+		waitPromise = waitForOutcome({
+			mailboxDir,
+			requestId,
+			requesterIdentity: "sess-requester-a",
+			timeoutMs: 5_000,
+			signal: controller.signal,
+			runMailbox: runWithWrapper,
+		});
+		waitPromise.catch(() => {});
+		const consumeRun = await consumeSpawned;
+		await Promise.race([
+			consumeRun.lockWait,
+			new Promise((_, reject) =>
+				setTimeout(
+					() =>
+						reject(new Error("SC-1: consume child never confirmed lock wait")),
+					2_000,
+				),
+			),
+		]);
+		controller.abort();
+		let timer;
+		const earlyResult = await Promise.race([
+			waitPromise,
+			new Promise((resolve) => {
+				timer = setTimeout(() => resolve(null), 2_000);
+			}),
+		]);
+		clearTimeout(timer);
+		assert.ok(
+			earlyResult,
+			"SC-1: wait did not settle cancelled before lock release",
+		);
+		assert.equal(earlyResult.status, "cancelled");
+		assert.equal(earlyResult.reply, undefined);
+	} finally {
+		await holder.release();
+		if (waitPromise) await waitPromise.catch(() => {});
+	}
 
-  const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  const record = JSON.parse(shown.stdout);
-  assert.equal(record.delivered, false);
-  assert.deepEqual(record.deliveryAttempts, []);
+	const shown = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	const record = JSON.parse(shown.stdout);
+	assert.equal(record.delivered, false);
+	assert.deepEqual(record.deliveryAttempts, []);
 });
 
 /**
@@ -683,52 +751,72 @@ test("issue-146 SC-1: abort while consume is blocked before commitment", async (
  *   And consume completes within the documented exit vocabulary without a raw stack trace
  */
 test("R3.F3: legacy MAILBOX_LOCK_WAIT_NOTIFY setting has no production side effect", async () => {
-  for (const variant of ["victim-file", "missing-parent"]) {
-    const { mailboxDir, requestId } = await setup();
-    await replyOutcome({
-      mailboxDir,
-      requestId,
-      status: "DONE",
-      report: "legacy notify",
-      workerIdentity: "sess-worker-b",
-    });
-    const victimPath =
-      variant === "victim-file"
-        ? join(mailboxDir, "victim.txt")
-        : join(mailboxDir, "missing-dir", "notify.txt");
-    const victimContent = "do-not-clobber\n";
-    if (variant === "victim-file") await writeFile(victimPath, victimContent);
-    const holder = await startLockHolder(mailboxDir, requestId);
-    const wrapperPath = await writeWrapper(mailboxDir);
-    const consumed = spawnConsumeViaWrapper({
-      mailboxDir,
-      args: ["consume", "--id", requestId, "--requester", "sess-requester-a"],
-      wrapperPath,
-      extraEnv: { MAILBOX_LOCK_WAIT_NOTIFY: victimPath },
-    });
-    try {
-      await Promise.race([
-        consumed.lockWait,
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("SC-3: consume child never confirmed lock wait")), 2_000),
-        ),
-      ]);
-      await holder.release();
-      const result = await consumed.done;
-      assert.equal(result.code, 0, `SC-3 ${variant}: consume exit ${result.code}: ${result.stderr}`);
-      assert.equal(result.stderr.trim(), "", `SC-3 ${variant}: unexpected stderr`);
-      if (variant === "victim-file") {
-        assert.equal(await readFile(victimPath, "utf8"), victimContent);
-      } else {
-        await assert.rejects(access(join(mailboxDir, "missing-dir")), (err) => err.code === "ENOENT");
-      }
-      const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-      assert.equal(JSON.parse(shown.stdout).delivered, true);
-    } finally {
-      await holder.release();
-      await consumed.done.catch(() => {});
-    }
-  }
+	for (const variant of ["victim-file", "missing-parent"]) {
+		const { mailboxDir, requestId } = await setup();
+		await replyOutcome({
+			mailboxDir,
+			requestId,
+			status: "DONE",
+			report: "legacy notify",
+			workerIdentity: "sess-worker-b",
+		});
+		const victimPath =
+			variant === "victim-file"
+				? join(mailboxDir, "victim.txt")
+				: join(mailboxDir, "missing-dir", "notify.txt");
+		const victimContent = "do-not-clobber\n";
+		if (variant === "victim-file") await writeFile(victimPath, victimContent);
+		const holder = await startLockHolder(mailboxDir, requestId);
+		const wrapperPath = await writeWrapper(mailboxDir);
+		const consumed = spawnConsumeViaWrapper({
+			mailboxDir,
+			args: ["consume", "--id", requestId, "--requester", "sess-requester-a"],
+			wrapperPath,
+			extraEnv: { MAILBOX_LOCK_WAIT_NOTIFY: victimPath },
+		});
+		try {
+			await Promise.race([
+				consumed.lockWait,
+				new Promise((_, reject) =>
+					setTimeout(
+						() =>
+							reject(
+								new Error("SC-3: consume child never confirmed lock wait"),
+							),
+						2_000,
+					),
+				),
+			]);
+			await holder.release();
+			const result = await consumed.done;
+			assert.equal(
+				result.code,
+				0,
+				`SC-3 ${variant}: consume exit ${result.code}: ${result.stderr}`,
+			);
+			assert.equal(
+				result.stderr.trim(),
+				"",
+				`SC-3 ${variant}: unexpected stderr`,
+			);
+			if (variant === "victim-file") {
+				assert.equal(await readFile(victimPath, "utf8"), victimContent);
+			} else {
+				await assert.rejects(
+					access(join(mailboxDir, "missing-dir")),
+					(err) => err.code === "ENOENT",
+				);
+			}
+			const shown = await runMailbox({
+				mailboxDir,
+				args: ["show", "--id", requestId],
+			});
+			assert.equal(JSON.parse(shown.stdout).delivered, true);
+		} finally {
+			await holder.release();
+			await consumed.done.catch(() => {});
+		}
+	}
 });
 
 /**
@@ -743,69 +831,83 @@ test("R3.F3: legacy MAILBOX_LOCK_WAIT_NOTIFY setting has no production side effe
  *   And a later un-aborted wait returns the persisted outcome without another delivery
  */
 test("issue-146 SC-2: abort after consume commits but before result processing", async () => {
-  const { mailboxDir, requestId } = await setup();
-  await replyOutcome({
-    mailboxDir,
-    requestId,
-    status: "DONE",
-    report: "post-commit abort",
-    workerIdentity: "sess-worker-b",
-  });
-  const controller = new AbortController();
-  let notifyConsumeCommitted;
-  const consumeCommitted = new Promise((resolve) => {
-    notifyConsumeCommitted = resolve;
-  });
-  let releaseConsumeResult;
-  const consumeResultGate = new Promise((resolve) => {
-    releaseConsumeResult = resolve;
-  });
-  const gatingRunner = async (options) => {
-    const result = await runMailbox(options);
-    if (options.args[0] === "consume") {
-      notifyConsumeCommitted();
-      await consumeResultGate;
-    }
-    return result;
-  };
-  const waitPromise = waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-    signal: controller.signal,
-    runMailbox: gatingRunner,
-  });
-  waitPromise.catch(() => {});
-  try {
-    await consumeCommitted;
-    const committedRecord = JSON.parse(
-      (await runMailbox({ mailboxDir, args: ["show", "--id", requestId] })).stdout,
-    );
-    assert.equal(committedRecord.delivered, true);
-    controller.abort();
-  } finally {
-    releaseConsumeResult();
-  }
+	const { mailboxDir, requestId } = await setup();
+	await replyOutcome({
+		mailboxDir,
+		requestId,
+		status: "DONE",
+		report: "post-commit abort",
+		workerIdentity: "sess-worker-b",
+	});
+	const controller = new AbortController();
+	let notifyConsumeCommitted;
+	const consumeCommitted = new Promise((resolve) => {
+		notifyConsumeCommitted = resolve;
+	});
+	let releaseConsumeResult;
+	const consumeResultGate = new Promise((resolve) => {
+		releaseConsumeResult = resolve;
+	});
+	const gatingRunner = async (options) => {
+		const result = await runMailbox(options);
+		if (options.args[0] === "consume") {
+			notifyConsumeCommitted();
+			await consumeResultGate;
+		}
+		return result;
+	};
+	const waitPromise = waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+		signal: controller.signal,
+		runMailbox: gatingRunner,
+	});
+	waitPromise.catch(() => {});
+	try {
+		await consumeCommitted;
+		const committedRecord = JSON.parse(
+			(await runMailbox({ mailboxDir, args: ["show", "--id", requestId] }))
+				.stdout,
+		);
+		assert.equal(committedRecord.delivered, true);
+		controller.abort();
+	} finally {
+		releaseConsumeResult();
+	}
 
-  const result = await waitPromise;
-  assert.equal(result.status, "cancelled");
-  assert.equal(result.reply, undefined);
-  const shown = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  const record = JSON.parse(shown.stdout);
-  assert.equal(record.delivered, true);
-  assert.equal(record.deliveryAttempts.filter((attempt) => attempt.result === "delivered").length, 1);
+	const result = await waitPromise;
+	assert.equal(result.status, "cancelled");
+	assert.equal(result.reply, undefined);
+	const shown = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	const record = JSON.parse(shown.stdout);
+	assert.equal(record.delivered, true);
+	assert.equal(
+		record.deliveryAttempts.filter((attempt) => attempt.result === "delivered")
+			.length,
+		1,
+	);
 
-  const later = await waitForOutcome({
-    mailboxDir,
-    requestId,
-    requesterIdentity: "sess-requester-a",
-    timeoutMs: 5_000,
-  });
-  assert.equal(later.status, "outcome");
-  assert.equal(later.reply.status, "DONE");
-  const afterLater = JSON.parse(
-    (await runMailbox({ mailboxDir, args: ["show", "--id", requestId] })).stdout,
-  );
-  assert.equal(afterLater.deliveryAttempts.filter((attempt) => attempt.result === "delivered").length, 1);
+	const later = await waitForOutcome({
+		mailboxDir,
+		requestId,
+		requesterIdentity: "sess-requester-a",
+		timeoutMs: 5_000,
+	});
+	assert.equal(later.status, "outcome");
+	assert.equal(later.reply.status, "DONE");
+	const afterLater = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", requestId] }))
+			.stdout,
+	);
+	assert.equal(
+		afterLater.deliveryAttempts.filter(
+			(attempt) => attempt.result === "delivered",
+		).length,
+		1,
+	);
 });

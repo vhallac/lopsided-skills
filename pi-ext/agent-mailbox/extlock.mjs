@@ -12,23 +12,28 @@
 // body exceptions propagate unchanged. The body MUST re-read the state
 // under the lock (guards see committed state, never a stale copy); the
 // helpers here receive only the lock.
-import { LockAcquireError, withFileLock } from "../../mailbox/lib/file-lock.mjs";
+import {
+	LockAcquireError,
+	withFileLock,
+} from "../../mailbox/lib/file-lock.mjs";
 
 export class LockBusyError extends Error {
-  constructor(target, err) {
-    super(`ext state "${target}" is busy (lock held); retry later: ${err?.message ?? err}`);
-    this.name = "LockBusyError";
-  }
+	constructor(target, err) {
+		super(
+			`ext state "${target}" is busy (lock held); retry later: ${err?.message ?? err}`,
+		);
+		this.name = "LockBusyError";
+	}
 }
 
 /** Run body() while holding an exclusive lock on <filePath>.lock. */
 export async function withStateLock(filePath, body) {
-  try {
-    return await withFileLock(`${filePath}.lock`, body);
-  } catch (err) {
-    if (err instanceof LockAcquireError && err.busy) {
-      throw new LockBusyError(filePath, err);
-    }
-    throw err;
-  }
+	try {
+		return await withFileLock(`${filePath}.lock`, body);
+	} catch (err) {
+		if (err instanceof LockAcquireError && err.busy) {
+			throw new LockBusyError(filePath, err);
+		}
+		throw err;
+	}
 }

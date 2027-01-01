@@ -16,30 +16,34 @@ import { bindPane } from "../agent-mailbox/identity.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import {
-  probeDeliveries,
-  deliveryMessage,
-  createDeliveryHooks,
+	probeDeliveries,
+	deliveryMessage,
+	createDeliveryHooks,
 } from "../agent-mailbox/delivery.mjs";
 
 async function setup({ status = "DONE", report = "checks pass, 17/17" } = {}) {
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-delivery-"));
-  await bindPane({ mailboxDir, paneName: "worker-b", sessionId: "sess-worker-b" });
-  const { requestId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-b",
-    instruction: "run the acceptance checks",
-    requesterIdentity: "sess-requester-a",
-  });
-  // B settles while A is idle: the reply is persisted but not delivered —
-  // agent_wait never ran, so nothing consumed it yet.
-  await replyOutcome({
-    mailboxDir,
-    requestId,
-    status,
-    report,
-    workerIdentity: "sess-worker-b",
-  });
-  return { mailboxDir, requestId };
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-delivery-"));
+	await bindPane({
+		mailboxDir,
+		paneName: "worker-b",
+		sessionId: "sess-worker-b",
+	});
+	const { requestId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-b",
+		instruction: "run the acceptance checks",
+		requesterIdentity: "sess-requester-a",
+	});
+	// B settles while A is idle: the reply is persisted but not delivered —
+	// agent_wait never ran, so nothing consumed it yet.
+	await replyOutcome({
+		mailboxDir,
+		requestId,
+		status,
+		report,
+		workerIdentity: "sess-worker-b",
+	});
+	return { mailboxDir, requestId };
 }
 
 /**
@@ -50,34 +54,37 @@ async function setup({ status = "DONE", report = "checks pass, 17/17" } = {}) {
  *     Then the outcome starts exactly one follow-up round in A attributed to B (custom message, never operator-typed text)
  */
 test("SC-4/4: idle requester gets exactly one follow-up round attributed to the worker", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  const sent = [];
-  const { delivered } = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message, opts) => sent.push({ message, opts }),
-  });
+	const sent = [];
+	const { delivered } = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message, opts) => sent.push({ message, opts }),
+	});
 
-  // Exactly one follow-up, attributed to worker B, as a custom message —
-  // never a user/operator-typed message.
-  assert.equal(delivered.length, 1);
-  assert.equal(sent.length, 1);
-  const { message, opts } = sent[0];
-  assert.equal(message.customType, "agent-mailbox-delivery");
-  assert.match(message.content, /Outcome from worker sess-worker-b/);
-  assert.match(message.content, new RegExp(`request ${requestId}`));
-  assert.match(message.content, /status: DONE/);
-  assert.equal(message.details.worker, "sess-worker-b");
-  assert.equal(message.details.requestId, requestId);
-  assert.equal(message.details.source, "agent-mailbox-delivery");
-  assert.deepEqual(opts, { triggerTurn: true });
+	// Exactly one follow-up, attributed to worker B, as a custom message —
+	// never a user/operator-typed message.
+	assert.equal(delivered.length, 1);
+	assert.equal(sent.length, 1);
+	const { message, opts } = sent[0];
+	assert.equal(message.customType, "agent-mailbox-delivery");
+	assert.match(message.content, /Outcome from worker sess-worker-b/);
+	assert.match(message.content, new RegExp(`request ${requestId}`));
+	assert.match(message.content, /status: DONE/);
+	assert.equal(message.details.worker, "sess-worker-b");
+	assert.equal(message.details.requestId, requestId);
+	assert.equal(message.details.source, "agent-mailbox-delivery");
+	assert.deepEqual(opts, { triggerTurn: true });
 
-  // The mailbox marked the reply delivered for our identity.
-  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  const record = JSON.parse(show.stdout);
-  assert.equal(record.delivered, true);
-  assert.equal(record.requester, "sess-requester-a");
+	// The mailbox marked the reply delivered for our identity.
+	const show = await runMailbox({
+		mailboxDir,
+		args: ["show", "--id", requestId],
+	});
+	const record = JSON.parse(show.stdout);
+	assert.equal(record.delivered, true);
+	assert.equal(record.requester, "sess-requester-a");
 });
 
 /**
@@ -89,41 +96,41 @@ test("SC-4/4: idle requester gets exactly one follow-up round attributed to the 
  *     And exactly one delivery occurs
  */
 test("EXT-4/EXT-4a: reply during tool rounds queues one follow-up, no mid-run steering", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  // Probes run only at turn boundaries; the reply persisted "during" the run
-  // is picked up by the next boundary probe and queued via sendMessage —
-  // the message is enqueued for the next turn (triggerTurn), never injected
-  // into the running one.
-  const sent = [];
-  const first = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message, opts) => sent.push({ message, opts }),
-  });
-  assert.equal(first.delivered.length, 1);
-  assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].opts, { triggerTurn: true });
+	// Probes run only at turn boundaries; the reply persisted "during" the run
+	// is picked up by the next boundary probe and queued via sendMessage —
+	// the message is enqueued for the next turn (triggerTurn), never injected
+	// into the running one.
+	const sent = [];
+	const first = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message, opts) => sent.push({ message, opts }),
+	});
+	assert.equal(first.delivered.length, 1);
+	assert.equal(sent.length, 1);
+	assert.deepEqual(sent[0].opts, { triggerTurn: true });
 
-  // Exactly one delivery: a second boundary probe (same seen-set, as one
-  // extension instance keeps) delivers nothing further.
-  const second = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message) => sent.push({ message }),
-    seen: new Set([requestId]),
-  });
-  assert.equal(second.delivered.length, 0);
-  assert.equal(sent.length, 1);
+	// Exactly one delivery: a second boundary probe (same seen-set, as one
+	// extension instance keeps) delivers nothing further.
+	const second = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push({ message }),
+		seen: new Set([requestId]),
+	});
+	assert.equal(second.delivered.length, 0);
+	assert.equal(sent.length, 1);
 
-  // And even without a seen-set, the mailbox delivered flag suppresses it.
-  const third = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message) => sent.push({ message }),
-  });
-  assert.equal(third.delivered.length, 0);
-  assert.equal(sent.length, 1);
+	// And even without a seen-set, the mailbox delivered flag suppresses it.
+	const third = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push({ message }),
+	});
+	assert.equal(third.delivered.length, 0);
+	assert.equal(sent.length, 1);
 });
 
 /**
@@ -135,134 +142,138 @@ test("EXT-4/EXT-4a: reply during tool rounds queues one follow-up, no mid-run st
  *     Then A sees no duplicate continuation
  */
 test("EXT-4/EXT-4b: duplicate notification and lost-race consume produce no duplicate continuation", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  const sent = [];
-  const seen = new Set();
+	const sent = [];
+	const seen = new Set();
 
-  // First probe delivers and records the request in the seen-set.
-  await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message) => sent.push(message),
-    seen,
-  });
-  assert.equal(sent.length, 1);
+	// First probe delivers and records the request in the seen-set.
+	await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push(message),
+		seen,
+	});
+	assert.equal(sent.length, 1);
 
-  // Duplicate notification with the same seen-set: no continuation.
-  const dup = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message) => sent.push(message),
-    seen,
-  });
-  assert.equal(dup.delivered.length, 0);
+	// Duplicate notification with the same seen-set: no continuation.
+	const dup = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push(message),
+		seen,
+	});
+	assert.equal(dup.delivered.length, 0);
 
-  // Lost race: a second extension instance (fresh seen-set) probes, but the
-  // mailbox's exactly-once consume means only the winning consume sends a
-  // follow-up — the loser's consume output is not a delivery.
-  const racer = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message) => sent.push(message),
-  });
-  assert.equal(racer.delivered.length, 0);
-  assert.equal(sent.length, 1);
+	// Lost race: a second extension instance (fresh seen-set) probes, but the
+	// mailbox's exactly-once consume means only the winning consume sends a
+	// follow-up — the loser's consume output is not a delivery.
+	const racer = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push(message),
+	});
+	assert.equal(racer.delivered.length, 0);
+	assert.equal(sent.length, 1);
 });
 
 test("delivery probes skip other requesters' replies and unparsable records", async () => {
-  // A reply addressed to a different requester is never delivered here.
-  const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-delivery-"));
-  await bindPane({ mailboxDir, paneName: "worker-b", sessionId: "sess-worker-b" });
-  const { requestId } = await dispatchRequest({
-    mailboxDir,
-    worker: "worker-b",
-    instruction: "other request",
-    requesterIdentity: "sess-someone-else",
-  });
-  await replyOutcome({
-    mailboxDir,
-    requestId,
-    status: "DONE",
-    report: "not yours",
-    workerIdentity: "sess-worker-b",
-  });
-  const sent = [];
-  const { delivered } = await probeDeliveries({
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    sendMessage: (message) => sent.push(message),
-  });
-  assert.equal(delivered.length, 0);
-  assert.equal(sent.length, 0);
+	// A reply addressed to a different requester is never delivered here.
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-delivery-"));
+	await bindPane({
+		mailboxDir,
+		paneName: "worker-b",
+		sessionId: "sess-worker-b",
+	});
+	const { requestId } = await dispatchRequest({
+		mailboxDir,
+		worker: "worker-b",
+		instruction: "other request",
+		requesterIdentity: "sess-someone-else",
+	});
+	await replyOutcome({
+		mailboxDir,
+		requestId,
+		status: "DONE",
+		report: "not yours",
+		workerIdentity: "sess-worker-b",
+	});
+	const sent = [];
+	const { delivered } = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		sendMessage: (message) => sent.push(message),
+	});
+	assert.equal(delivered.length, 0);
+	assert.equal(sent.length, 0);
 });
 
 test("deliveryMessage shapes the attributed custom message", () => {
-  const message = deliveryMessage({
-    requestId: "req-1",
-    worker: "worker-b",
-    reply: { status: "NEEDS_INPUT", report: "need the spec" },
-  });
-  assert.equal(message.customType, "agent-mailbox-delivery");
-  assert.match(message.content, /worker worker-b/);
-  assert.match(message.content, /status: NEEDS_INPUT/);
-  assert.match(message.content, /need the spec/);
-  assert.equal(message.display, true);
-  assert.equal(message.details.reply.status, "NEEDS_INPUT");
+	const message = deliveryMessage({
+		requestId: "req-1",
+		worker: "worker-b",
+		reply: { status: "NEEDS_INPUT", report: "need the spec" },
+	});
+	assert.equal(message.customType, "agent-mailbox-delivery");
+	assert.match(message.content, /worker worker-b/);
+	assert.match(message.content, /status: NEEDS_INPUT/);
+	assert.match(message.content, /need the spec/);
+	assert.equal(message.display, true);
+	assert.equal(message.details.reply.status, "NEEDS_INPUT");
 });
 
 test("createDeliveryHooks wires session lifecycle probes with an idle timer", async () => {
-  const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId } = await setup();
 
-  const sent = [];
-  const pi = {
-    sendMessage: (message, opts) => sent.push({ message, opts }),
-  };
-  const hooks = createDeliveryHooks(pi, {
-    mailboxDir,
-    paneName: null,
-    requesterIdentity: "sess-requester-a",
-    probeMs: 10,
-  });
+	const sent = [];
+	const pi = {
+		sendMessage: (message, opts) => sent.push({ message, opts }),
+	};
+	const hooks = createDeliveryHooks(pi, {
+		mailboxDir,
+		paneName: null,
+		requesterIdentity: "sess-requester-a",
+		probeMs: 10,
+	});
 
-  // Session start probe delivers the pre-persisted reply (idle case) and
-  // starts the idle poll timer. Await the probe itself (issue#102) instead
-  // of a fixed sleep: mailbox CLI children under a loaded suite can exceed
-  // any fixed wait.
-  hooks.onSessionStart(null);
-  await hooks.lastProbe;
-  assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].opts, { triggerTurn: true });
-  assert.match(sent[0].message.content, new RegExp(requestId));
+	// Session start probe delivers the pre-persisted reply (idle case) and
+	// starts the idle poll timer. Await the probe itself (issue#102) instead
+	// of a fixed sleep: mailbox CLI children under a loaded suite can exceed
+	// any fixed wait.
+	hooks.onSessionStart(null);
+	await hooks.lastProbe;
+	assert.equal(sent.length, 1);
+	assert.deepEqual(sent[0].opts, { triggerTurn: true });
+	assert.match(sent[0].message.content, new RegExp(requestId));
 
-  // Idle timer probes keep firing but deliver nothing new; shutdown clears.
-  hooks.onSessionShutdown();
-  const before = sent.length;
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.equal(sent.length, before);
+	// Idle timer probes keep firing but deliver nothing new; shutdown clears.
+	hooks.onSessionShutdown();
+	const before = sent.length;
+	await new Promise((resolve) => setTimeout(resolve, 40));
+	assert.equal(sent.length, before);
 });
 
 test("createDeliveryHooks guards concurrent probes with a single seen-set", async () => {
-  const { mailboxDir } = await setup();
+	const { mailboxDir } = await setup();
 
-  const sent = [];
-  const pi = { sendMessage: (message) => sent.push(message) };
-  const hooks = createDeliveryHooks(pi, {
-    mailboxDir,
-    requesterIdentity: "sess-requester-a",
-    probeMs: 0, // no timer; explicit probes only
-  });
+	const sent = [];
+	const pi = { sendMessage: (message) => sent.push(message) };
+	const hooks = createDeliveryHooks(pi, {
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		probeMs: 0, // no timer; explicit probes only
+	});
 
-  // Two overlapping turn_end probes: exactly one continuation total.
-  hooks.onTurnEnd(null);
-  hooks.onTurnEnd(null);
-  // Poll instead of a fixed sleep: the probe runs mailbox CLI children
-  // (list/show/consume), whose wall time under a loaded suite exceeds a
-  // fixed wait. Deadline is generous; the exactly-once assertion is unchanged.
-  const deadline = Date.now() + 5000;
-  while (sent.length === 0 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.equal(sent.length, 1);
-  hooks.onSessionShutdown();
+	// Two overlapping turn_end probes: exactly one continuation total.
+	hooks.onTurnEnd(null);
+	hooks.onTurnEnd(null);
+	// Poll instead of a fixed sleep: the probe runs mailbox CLI children
+	// (list/show/consume), whose wall time under a loaded suite exceeds a
+	// fixed wait. Deadline is generous; the exactly-once assertion is unchanged.
+	const deadline = Date.now() + 5000;
+	while (sent.length === 0 && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	assert.equal(sent.length, 1);
+	hooks.onSessionShutdown();
 });
