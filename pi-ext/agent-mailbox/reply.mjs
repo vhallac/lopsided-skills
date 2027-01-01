@@ -5,12 +5,13 @@
 // match record.worker). The CLI exit vocabulary (2 usage / 3 rejected /
 // 4 not found) is the contract; a rejected or missing request surfaces the
 // mailbox rejection to the agent.
-import { dispatchRequest, runMailbox, MAILBOX_CLI } from "./request.mjs";
+
 import { resolvePane } from "./identity.mjs";
+import { dispatchRequest, MAILBOX_CLI, runMailbox } from "./request.mjs";
 
 const defaultRunMailbox = runMailbox;
 
-export { dispatchRequest, runMailbox, MAILBOX_CLI };
+export { dispatchRequest, MAILBOX_CLI, runMailbox };
 
 /** Extension-side reply failure with a human-readable reason. */
 export class ReplyError extends Error {

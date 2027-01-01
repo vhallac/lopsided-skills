@@ -6,8 +6,9 @@
 // timeout it returns "no outcome yet" WITHOUT consuming the reply, so the
 // request stays pending and a later wait still receives the outcome (EXT-4c).
 // Delivery itself is exactly-once via `mailbox consume` (decision 012).
-import { runMailbox as defaultRunMailbox } from "./request.mjs";
+
 import { resolvePane } from "./identity.mjs";
+import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 export const MAX_TIMEOUT_MS = 2147483647;
 

@@ -9,9 +9,10 @@
 // in the mailbox (decision 011 boundary), pending agent_wait watchers
 // resolve through their final show and queued follow-up deliveries pick the
 // outcome up at the next delivery probe — no extra signaling needed.
-import { runMailbox as defaultRunMailbox } from "./request.mjs";
-import { replyOutcome } from "./reply.mjs";
+
 import { resolvePane } from "./identity.mjs";
+import { replyOutcome } from "./reply.mjs";
+import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 export const STOPPED_REPORT =
 	"stopped without a result: the worker session settled (session ended) without calling agent_reply";

@@ -7,16 +7,16 @@
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { test } from "node:test";
 
 const CLI = new URL("../mailbox.mjs", import.meta.url).pathname;
 
 import { promisify } from "node:util";
-import { watchRecord } from "../mailbox.mjs";
 import { load, save } from "../lib/store.mjs";
+import { watchRecord } from "../mailbox.mjs";
 
 const execFileP = promisify(execFile);
 

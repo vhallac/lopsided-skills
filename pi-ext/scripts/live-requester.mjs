@@ -48,11 +48,10 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-
-import { bindPane, resolvePane } from "../agent-mailbox/identity.mjs";
-import { recordReplacement } from "../agent-mailbox/rebind.mjs";
 import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
+import { bindPane, resolvePane } from "../agent-mailbox/identity.mjs";
 import { createTools } from "../agent-mailbox/index.mjs";
+import { recordReplacement } from "../agent-mailbox/rebind.mjs";
 import { STOPPED_REPORT } from "../agent-mailbox/settle.mjs";
 
 const mailboxDir = process.env.MAILBOX_DIR;

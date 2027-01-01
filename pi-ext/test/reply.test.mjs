@@ -4,15 +4,15 @@
 // boundary (decision 011). Worker identity follows issue#41 EXT-3b: the
 // submitting identity must match record.worker exactly.
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 
 import { bindPane } from "../agent-mailbox/identity.mjs";
+import { ReplyError, replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
-import { replyOutcome, ReplyError } from "../agent-mailbox/reply.mjs";
 
 async function setup() {
 	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-reply-"));

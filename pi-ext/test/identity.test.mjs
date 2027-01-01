@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
+import { LockBusyError, withStateLock } from "../agent-mailbox/extlock.mjs";
 import {
 	bindingsPath,
 	bindPane,
@@ -19,7 +20,6 @@ import {
 	rebindRequester,
 	recordReplacement,
 } from "../agent-mailbox/rebind.mjs";
-import { LockBusyError, withStateLock } from "../agent-mailbox/extlock.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 

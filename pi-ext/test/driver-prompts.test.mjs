@@ -4,10 +4,11 @@
 // field-run verification (unit-004) depends on: manager-neutral steps, the
 // hc identity-at-spawn binding, the absence of a manager blocking wait or a
 // sleep loop, and the drive-to-completion default.
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const promptsDir = join(

@@ -4,16 +4,16 @@
 // resume, rebind, cancel. Delivery is exactly-once to the registered
 // requester identity, guarded by pause and explicit rebind.
 
-import { watch, realpathSync } from "node:fs";
+import { realpathSync, watch } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	StoreError,
 	isPending,
 	list,
 	load,
 	recordPath,
+	StoreError,
 	save,
 	storeDir,
 	withLock,

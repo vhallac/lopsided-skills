@@ -5,21 +5,20 @@
 // pending waits and queued follow-ups with an explicit "stopped without a
 // result" outcome — never DONE — and the request stays inspectable (EXT-3a).
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
+import test from "node:test";
+import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 import { bindPane } from "../agent-mailbox/identity.mjs";
-import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
+import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 import {
-	settlePendingOnShutdown,
 	STOPPED_REPORT,
+	settlePendingOnShutdown,
 } from "../agent-mailbox/settle.mjs";
 import { waitForOutcome } from "../agent-mailbox/wait.mjs";
-import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 
 async function setup() {
 	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-"));

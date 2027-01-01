@@ -6,24 +6,22 @@
 // cancelling a blocked wait returns without a result and the request stays
 // pending — the request itself is never cancelled.
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import agentMailboxExtension, { createTools } from "../agent-mailbox/index.mjs";
+import test from "node:test";
 import { bindPane } from "../agent-mailbox/identity.mjs";
-import { dispatchRequest } from "../agent-mailbox/request.mjs";
-import { replyOutcome } from "../agent-mailbox/reply.mjs";
-import { runMailbox } from "../agent-mailbox/request.mjs";
+import agentMailboxExtension, { createTools } from "../agent-mailbox/index.mjs";
 import {
+	cancelWait,
 	listRecoverable,
 	pauseDelivery,
-	resumeDelivery,
-	cancelWait,
 	registerActiveWait,
+	resumeDelivery,
 } from "../agent-mailbox/recovery.mjs";
+import { replyOutcome } from "../agent-mailbox/reply.mjs";
+import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 
 function fakePi() {
 	const registered = [];

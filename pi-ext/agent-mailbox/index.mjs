@@ -4,30 +4,30 @@
 // LLM rounds (unit-004). The mailbox CLI (decision 011: one package, bin
 // shared) is invoked as a subprocess.
 import { storeDir } from "../../mailbox/lib/store.mjs";
-import {
-	resolvePaneName,
-	bindPane,
-	resolvePane,
-	loadBindings,
-} from "./identity.mjs";
-import { recordReplacement, rebindPaneRequests } from "./rebind.mjs";
-import { dispatchRequest, RequestError } from "./request.mjs";
-import { replyOutcome } from "./reply.mjs";
-import {
-	waitForOutcome,
-	resolveRequesterIdentity,
-	WaitError,
-} from "./wait.mjs";
 import { createDeliveryHooks } from "./delivery.mjs";
-import { settlePendingOnShutdown } from "./settle.mjs";
 import {
-	registerActiveWait,
-	unregisterActiveWait,
+	bindPane,
+	loadBindings,
+	resolvePane,
+	resolvePaneName,
+} from "./identity.mjs";
+import { rebindPaneRequests, recordReplacement } from "./rebind.mjs";
+import {
 	cancelWait,
 	listRecoverable,
 	pauseDelivery,
+	registerActiveWait,
 	resumeDelivery,
+	unregisterActiveWait,
 } from "./recovery.mjs";
+import { replyOutcome } from "./reply.mjs";
+import { dispatchRequest, RequestError } from "./request.mjs";
+import { settlePendingOnShutdown } from "./settle.mjs";
+import {
+	resolveRequesterIdentity,
+	WaitError,
+	waitForOutcome,
+} from "./wait.mjs";
 
 export const TOOL_NAMES = [
 	"agent_request",
@@ -54,7 +54,7 @@ function replyErrorResult(message) {
 	};
 }
 
-export { waitForOutcome, WaitError };
+export { WaitError, waitForOutcome };
 
 /**
  * Real agent_request execute (unit-002). Resolves the requester's own

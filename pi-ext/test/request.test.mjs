@@ -3,19 +3,19 @@
 // real subprocess against a temp store, matching the extension's integration
 // boundary (decision 011).
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 
 import { bindPane } from "../agent-mailbox/identity.mjs";
 import {
 	dispatchRequest,
-	runMailbox,
+	MAILBOX_CHILD_TIMEOUT_MS,
 	MAILBOX_CLI,
 	RequestError,
-	MAILBOX_CHILD_TIMEOUT_MS,
+	runMailbox,
 } from "../agent-mailbox/request.mjs";
 
 /**

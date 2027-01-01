@@ -12,9 +12,8 @@
 // integration boundary).
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
-import { runMailbox as defaultRunMailbox } from "./request.mjs";
 import { withStateLock } from "./extlock.mjs";
+import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 /** Path of the session-replacement journal inside the mailbox dir namespace. */
 export function replacementsPath(mailboxDir) {

@@ -6,8 +6,8 @@
 // register, the request is cancelled so no half-dispatched register survives.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { resolvePane } from "./identity.mjs";
 

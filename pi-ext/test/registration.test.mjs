@@ -1,13 +1,14 @@
 // Tool registration unit tests (scaffold contract, unit-001).
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 
 import agentMailboxExtension, {
-	TOOL_NAMES,
 	createTools,
+	TOOL_NAMES,
 } from "../agent-mailbox/index.mjs";
 
 function fakePi() {

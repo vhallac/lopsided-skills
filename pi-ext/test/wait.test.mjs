@@ -4,24 +4,24 @@
 // watcher without LLM rounds (MS-2), immediate return on an already-persisted
 // outcome (EXT-2a), and timeout without consuming (EXT-4c).
 
-import { fork, spawn } from "node:child_process";
-import test from "node:test";
 import assert from "node:assert/strict";
+import { fork, spawn } from "node:child_process";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import test from "node:test";
 
 import { bindPane } from "../agent-mailbox/identity.mjs";
+import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import {
 	dispatchRequest,
 	MAILBOX_CLI,
 	runMailbox,
 } from "../agent-mailbox/request.mjs";
-import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import {
-	waitForOutcome,
-	WaitError,
 	resolveRequesterIdentity,
+	WaitError,
+	waitForOutcome,
 } from "../agent-mailbox/wait.mjs";
 
 async function setup() {

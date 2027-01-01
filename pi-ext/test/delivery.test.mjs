@@ -6,20 +6,19 @@
 // (MS-4), queued at turn boundaries with no mid-run steering (EXT-4a), and
 // duplicate notifications never produce a duplicate continuation (EXT-4b).
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { bindPane } from "../agent-mailbox/identity.mjs";
-import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
-import { replyOutcome } from "../agent-mailbox/reply.mjs";
+import test from "node:test";
 import {
-	probeDeliveries,
-	deliveryMessage,
 	createDeliveryHooks,
+	deliveryMessage,
+	probeDeliveries,
 } from "../agent-mailbox/delivery.mjs";
+import { bindPane } from "../agent-mailbox/identity.mjs";
+import { replyOutcome } from "../agent-mailbox/reply.mjs";
+import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
 
 async function setup({ status = "DONE", report = "checks pass, 17/17" } = {}) {
 	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-delivery-"));
