@@ -99,6 +99,74 @@ test("R1.F2: delivery returns no deliveries when enumeration exceeds its bound",
 	assert.equal(sent.length, 0);
 });
 
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_delivery_delegates_to_shared_list
+// claim text: delivery consumes the sentinel structured record from the caller-supplied shared operation without a list subprocess
+// scenario: Scenario: R1.F1: delivery delegates enumeration to the shared list operation
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   And the mailbox runner records every command
+//   When delivery enumerates request records
+//   Then delivery consumes the sentinel structured record
+//   And the shared operation receives the resolved directory and pendingOnly false
+//   And the runner log contains no list command
+test("R1.F1: delivery delegates enumeration to the shared list operation", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-delivery-f1-"),
+	);
+	const requestId = "sentinel-delivery";
+	const listCalls = [];
+	const commands = [];
+	const sent = [];
+	const record = {
+		requestId,
+		requester: "sess-requester-a",
+		worker: "sess-worker-b",
+		state: "dispatched",
+		reply: { status: "DONE", report: "sentinel" },
+		delivered: false,
+	};
+
+	const result = await probeDeliveries({
+		mailboxDir,
+		requesterIdentity: "sess-requester-a",
+		listOperation: async (dir, options) => {
+			listCalls.push({ dir, options });
+			return { records: [record], warnings: [] };
+		},
+		runMailbox: async ({ args }) => {
+			commands.push(args);
+			if (args[0] === "list") throw new Error("list subprocess is forbidden");
+			if (args[0] === "show") {
+				return { code: 0, stdout: JSON.stringify(record), stderr: "" };
+			}
+			if (args[0] === "consume") {
+				return {
+					code: 0,
+					stdout: `delivered reply for ${requestId}: DONE — sentinel`,
+					stderr: "",
+				};
+			}
+			throw new Error(`unexpected mailbox command: ${args.join(" ")}`);
+		},
+		sendMessage: (message) => sent.push(message),
+	});
+
+	assert.deepEqual(listCalls, [
+		{ dir: mailboxDir, options: { pendingOnly: false } },
+	]);
+	assert.deepEqual(
+		result.delivered.map((delivery) => delivery.requestId),
+		[requestId],
+	);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].details.requestId, requestId);
+	assert.ok(commands.some((args) => args[0] === "show"));
+	assert.ok(commands.some((args) => args[0] === "consume"));
+	assert.equal(
+		commands.some((args) => args[0] === "list"),
+		false,
+	);
+});
+
 /**
  * claim: issue-150-EXT-2b/E2b-delivery/delivery-damaged-file-warning-is-not-surfaced
  * claim text: a successful delivery enumeration ignores damaged-file warnings

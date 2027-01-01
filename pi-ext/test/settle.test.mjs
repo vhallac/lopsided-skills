@@ -90,6 +90,64 @@ test("R1.F2: settle returns no settlements when enumeration exceeds its bound", 
 	assert.deepEqual(commands, []);
 });
 
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_settle_delegates_to_shared_list
+// claim text: settle consumes the sentinel structured record through the caller-supplied shared operation without a list subprocess
+// scenario: Scenario: R1.F1: settle delegates enumeration to the shared list operation
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   And the mailbox runner records every command
+//   When settle enumerates request records
+//   Then settle consumes the sentinel structured record
+//   And the shared operation receives the resolved directory and pendingOnly false
+//   And the runner log contains no list command
+test("R1.F1: settle delegates enumeration to the shared list operation", async () => {
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-f1-"));
+	const requestId = "sentinel-settle";
+	const listCalls = [];
+	const commands = [];
+	const record = {
+		requestId,
+		requester: "sess-requester-a",
+		worker: "sess-worker-b",
+		state: "dispatched",
+		reply: null,
+		delivered: false,
+	};
+
+	const result = await settlePendingOnShutdown({
+		mailboxDir,
+		workerIdentity: "sess-worker-b",
+		listOperation: async (dir, options) => {
+			listCalls.push({ dir, options });
+			return { records: [record], warnings: [] };
+		},
+		runMailbox: async ({ args }) => {
+			commands.push(args);
+			if (args[0] === "list") throw new Error("list subprocess is forbidden");
+			if (args[0] === "show") {
+				return { code: 0, stdout: JSON.stringify(record), stderr: "" };
+			}
+			if (args[0] === "reply") {
+				return { code: 0, stdout: "reply recorded", stderr: "" };
+			}
+			throw new Error(`unexpected mailbox command: ${args.join(" ")}`);
+		},
+	});
+
+	assert.deepEqual(listCalls, [
+		{ dir: mailboxDir, options: { pendingOnly: false } },
+	]);
+	assert.deepEqual(result, {
+		settled: [requestId],
+		skipped: { cancelled: 0, failed: 0 },
+	});
+	assert.ok(commands.some((args) => args[0] === "show"));
+	assert.ok(commands.some((args) => args[0] === "reply"));
+	assert.equal(
+		commands.some((args) => args[0] === "list"),
+		false,
+	);
+});
+
 /**
  * claim: issue-150-EXT-2b/E2b-settle/settle-damaged-file-warning-is-not-surfaced
  * claim text: a successful settle enumeration ignores damaged-file warnings

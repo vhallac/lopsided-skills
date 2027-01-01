@@ -248,9 +248,12 @@ export async function watchRecord(
 	});
 }
 
-async function main(argv) {
+export async function main(
+	argv,
+	{ list: listImpl = list, storeDir: storeDirImpl = storeDir } = {},
+) {
 	const [command, ...rest] = argv;
-	const dir = storeDir();
+	const dir = storeDirImpl();
 	const { opts, positional } = parseArgs(rest);
 	if (positional.length)
 		fail(STATUS_EXIT.usage, `unexpected argument: ${positional[0]}`);
@@ -632,7 +635,7 @@ async function main(argv) {
 			break;
 		}
 		case "list": {
-			const { records, warnings } = await list(dir, {
+			const { records, warnings } = await listImpl(dir, {
 				pendingOnly: Boolean(opts.pending),
 			});
 			for (const warning of warnings) {

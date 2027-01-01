@@ -448,6 +448,66 @@ test("R1.F2: rebind surfaces an enumeration timeout", async () => {
 	assert.deepEqual(commands, []);
 });
 
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_rebind_delegates_to_shared_list
+// claim text: rebind consumes the sentinel structured record through the caller-supplied shared operation without a list subprocess
+// scenario: Scenario: R1.F1: rebind delegates enumeration to the shared list operation
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   And the mailbox runner records every command
+//   When rebind enumerates request records
+//   Then rebind consumes the sentinel structured record
+//   And the shared operation receives the resolved directory and pendingOnly false
+//   And the runner log contains no list command
+test("R1.F1: rebind delegates enumeration to the shared list operation", async () => {
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-rebind-f1-"));
+	const requestId = "sentinel-rebind";
+	const listCalls = [];
+	const commands = [];
+	const record = {
+		requestId,
+		requester: "old",
+		worker: "other",
+		state: "dispatched",
+		reply: null,
+		delivered: false,
+	};
+
+	const { rebound } = await rebindRequester({
+		mailboxDir,
+		fromIdentity: "old",
+		toIdentity: "new",
+		listOperation: async (dir, options) => {
+			listCalls.push({ dir, options });
+			return { records: [record], warnings: [] };
+		},
+		runMailbox: async ({ args }) => {
+			commands.push(args);
+			if (args[0] === "list") throw new Error("list subprocess is forbidden");
+			if (args[0] === "show") {
+				return { code: 0, stdout: JSON.stringify(record), stderr: "" };
+			}
+			if (args[0] === "rebind") {
+				return {
+					code: 0,
+					stdout: `rebound ${requestId} to requester "new"`,
+					stderr: "",
+				};
+			}
+			throw new Error(`unexpected mailbox command: ${args.join(" ")}`);
+		},
+	});
+
+	assert.deepEqual(listCalls, [
+		{ dir: mailboxDir, options: { pendingOnly: false } },
+	]);
+	assert.deepEqual(rebound, [requestId]);
+	assert.ok(commands.some((args) => args[0] === "show"));
+	assert.ok(commands.some((args) => args[0] === "rebind"));
+	assert.equal(
+		commands.some((args) => args[0] === "list"),
+		false,
+	);
+});
+
 /**
  * claim: issue-150-EXT-2b/E2b-rebind/rebind-damaged-file-warning-is-not-surfaced
  * claim text: a successful rebind enumeration ignores damaged-file warnings

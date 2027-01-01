@@ -327,6 +327,7 @@ function listExecute(options) {
 			const records = await listRecoverable({
 				mailboxDir,
 				pendingOnly: params.pendingOnly === true,
+				runMailbox: options.runMailbox,
 				listOperation: options.listOperation,
 				listTimeoutMs: options.listTimeoutMs,
 			});

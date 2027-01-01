@@ -17,7 +17,7 @@ const CLI = new URL("../mailbox.mjs", import.meta.url).pathname;
 import { promisify } from "node:util";
 import { list as sharedList } from "../lib/list.mjs";
 import { load, save } from "../lib/store.mjs";
-import { watchRecord } from "../mailbox.mjs";
+import { main, watchRecord } from "../mailbox.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -1912,6 +1912,44 @@ test("CLI preserves list output and warning routing", async () => {
 		stderr,
 		"mailbox: warning: skipping unparseable store file(s): bad.json\n",
 	);
+});
+
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_cli_list_delegates_to_shared_operation
+// claim text: the CLI list adapter renders the structured sentinel record using the resolved directory and pending filter
+// scenario: Scenario: R1.F1: CLI list delegates to the shared operation with resolved configuration
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   When the CLI list adapter runs with pendingOnly true
+//   Then the shared operation receives the resolved store directory and pendingOnly true
+//   And the adapter renders the sentinel record through the existing output adapter
+test("R1.F1: CLI list delegates to the shared operation with resolved configuration", async (t) => {
+	const resolvedDir = path.join(makeDir(), "resolved-store");
+	const sentinel = { requestId: "sentinel-cli", state: "pending", reply: null };
+	const calls = [];
+	const stdout = [];
+	const stderr = [];
+	t.mock.method(console, "log", (...args) => stdout.push(args.join(" ")));
+	t.mock.method(console, "error", (...args) => stderr.push(args.join(" ")));
+
+	await main(["list", "--pending"], {
+		storeDir: () => resolvedDir,
+		list: async (dir, options) => {
+			calls.push({ dir, options });
+			return {
+				records: [sentinel],
+				warnings: [
+					{ code: "unparseable-store-file", files: ["sentinel-cli-bad.json"] },
+				],
+			};
+		},
+	});
+
+	assert.deepEqual(calls, [
+		{ dir: resolvedDir, options: { pendingOnly: true } },
+	]);
+	assert.deepEqual(stdout, ["sentinel-cli\tpending\tno-outcome"]);
+	assert.deepEqual(stderr, [
+		"mailbox: warning: skipping unparseable store file(s): sentinel-cli-bad.json",
+	]);
 });
 
 /**

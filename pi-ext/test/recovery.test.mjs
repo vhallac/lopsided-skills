@@ -474,6 +474,76 @@ test("R1.F2: agent_list surfaces an enumeration timeout within the caller bound"
 	assert.match(result.details.reason, /enumeration timed out/);
 });
 
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_agent_list_delegates_with_resolved_configuration
+// claim text: public agent_list returns the sentinel record using the resolved directory and caller-supplied pending filter without a list subprocess
+// scenario: Scenario: R1.F1: agent_list delegates enumeration with resolved directory and pendingOnly
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   And the mailbox runner records every command
+//   When the public agent_list tool runs with pendingOnly true
+//   Then the tool returns the sentinel structured record
+//   And the shared operation receives the resolved directory and pendingOnly true
+//   And the runner log contains no list command
+test("R1.F1: agent_list delegates enumeration with resolved directory and pendingOnly", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-recovery-f1-"),
+	);
+	const requestId = "sentinel-agent-list";
+	const listCalls = [];
+	const commands = [];
+	const record = {
+		requestId,
+		state: "pending",
+		reply: null,
+		delivered: false,
+		paused: false,
+		requester: "sess-requester-a",
+		worker: "sess-worker-b",
+	};
+	const tool = toolByName(
+		createTools({
+			mailboxDir,
+			listOperation: async (dir, options) => {
+				listCalls.push({ dir, options });
+				return { records: [record], warnings: [] };
+			},
+			runMailbox: async ({ args }) => {
+				commands.push(args);
+				if (args[0] === "list") throw new Error("list subprocess is forbidden");
+				if (args[0] === "show") {
+					return { code: 0, stdout: JSON.stringify(record), stderr: "" };
+				}
+				throw new Error(`unexpected mailbox command: ${args.join(" ")}`);
+			},
+		}),
+		"agent_list",
+	);
+
+	const result = await tool.execute("call-r1-f1", { pendingOnly: true });
+
+	assert.deepEqual(listCalls, [
+		{ dir: mailboxDir, options: { pendingOnly: true } },
+	]);
+	assert.equal(result.details.error, undefined);
+	assert.deepEqual(result.details.records, [
+		{
+			requestId,
+			state: "pending",
+			hasReply: false,
+			delivered: false,
+			paused: false,
+			requester: "sess-requester-a",
+			worker: "sess-worker-b",
+			replyStatus: null,
+		},
+	]);
+	assert.match(result.content[0].text, new RegExp(requestId));
+	assert.ok(commands.some((args) => args[0] === "show"));
+	assert.equal(
+		commands.some((args) => args[0] === "list"),
+		false,
+	);
+});
+
 /**
  * claim: issue-150-EXT-2b/E2b-recovery/agent-list-damaged-file-warning-is-not-surfaced
  * claim text: a successful recovery enumeration ignores damaged-file warnings
