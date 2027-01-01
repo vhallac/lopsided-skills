@@ -343,8 +343,8 @@ test("EXT-4/EXT-4c: timeout returns no-outcome without consuming; a later wait s
   assert.ok(watchTimeoutMs > 0 && watchTimeoutMs <= 5_000);
 
   // No consume happened: the record is still undelivered and reply-less.
-  let show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
-  let record = JSON.parse(show.stdout);
+  const show = await runMailbox({ mailboxDir, args: ["show", "--id", requestId] });
+  const record = JSON.parse(show.stdout);
   assert.equal(record.reply, null);
   assert.equal(record.delivered, false);
   assert.deepEqual(record.deliveryAttempts, []);

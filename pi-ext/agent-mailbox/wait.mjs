@@ -206,7 +206,7 @@ export async function resolveRequesterIdentity({ mailboxDir, paneName }) {
     );
   }
   const own = await resolvePane({ mailboxDir, paneName });
-  if (!own || !own.sessionId) {
+  if (!own?.sessionId) {
     throw new WaitError(
       `requester identity required: pane "${paneName}" has no bound session identity; the agent must run in a pane that has started (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID set) before it can wait`,
     );

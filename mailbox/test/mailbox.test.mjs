@@ -107,7 +107,7 @@ test("R3.F3 regression: unreadable store directory exits within the vocabulary",
   assert.ok(err, "expected list to fail on an unreadable store dir");
   assert.equal(err.status, 3);
   assert.match(err.stderr, /cannot read store directory/);
-  assert.ok(!/\n    at /.test(err.stderr), "raw stack trace leaked");
+  assert.ok(!/\n {4}at /.test(err.stderr), "raw stack trace leaked");
   // recovery: readable again, everything works
   assert.match(run(dir, "list"), /^r1\t/);
 });
@@ -814,10 +814,10 @@ test("R2.F2 regression: non-parse read errors stay within the exit-code vocabula
   // a directory at a record path: EISDIR on read
   fs.mkdirSync(path.join(dir, "x.json"));
 
-  let err = runExpectFailure(dir, "show", "--id", "x");
+  const err = runExpectFailure(dir, "show", "--id", "x");
   assert.match(err.stderr, /cannot read record "x"/);
   assert.equal(err.status, 3);
-  assert.ok(!/\n    at /.test(err.stderr), "raw stack trace leaked");
+  assert.ok(!/\n {4}at /.test(err.stderr), "raw stack trace leaked");
 
   // unreadable file in the store dir: list warns and skips, exit 0
   const locked = path.join(dir, "locked.json");
@@ -1304,7 +1304,7 @@ test("R6.F1: a preflight access failure is rejected-class exit 3, never not-foun
     assert.equal(r.code, 3, `contender ${i}: expected rejected-class exit 3`);
     assert.doesNotMatch(r.stderr, /no request "r1"/);
     assert.match(r.stderr, /^mailbox: /);
-    assert.ok(!/\n    at /.test(r.stderr), `contender ${i}: raw stack trace leaked`);
+    assert.ok(!/\n {4}at /.test(r.stderr), `contender ${i}: raw stack trace leaked`);
   }
   // the record existed all along: access restored, everything works
   assert.match(run(dir, "dispatch", "--id", "r1"), /dispatched r1/);
@@ -1714,7 +1714,7 @@ test("R6.F4: a lazy lock-acquisition failure is rejected-class exit 3, never a r
     assert.match(r.stderr, /cannot lock request "r1"/);
     assert.doesNotMatch(r.stderr, /no request "r1"/);
     assert.ok(!/LockAcquireError/.test(r.stderr), `contender ${i}: raw LockAcquireError leaked`);
-    assert.ok(!/\n    at /.test(r.stderr), `contender ${i}: raw stack trace leaked`);
+    assert.ok(!/\n {4}at /.test(r.stderr), `contender ${i}: raw stack trace leaked`);
   }
 
   // recovery: the directory writable again, the command works through the

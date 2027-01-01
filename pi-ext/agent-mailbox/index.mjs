@@ -66,7 +66,7 @@ function requestExecute(options) {
           );
         }
         const own = await resolvePane({ mailboxDir, paneName });
-        if (!own || !own.sessionId) {
+        if (!own?.sessionId) {
           throw new RequestError(
             `requester identity required: pane "${paneName}" has no bound session identity; the agent must run in a pane that has started (AGENT_PANE, HERDR_PANE_ID, or HC_TERMINAL_ID set) before it can request`,
           );
@@ -537,7 +537,7 @@ export default function agentMailboxExtension(pi, options = {}) {
         "refusing to fall back to the pane name",
       );
     }
-    if (previous && previous.sessionId && previous.sessionId !== sessionId) {
+    if (previous?.sessionId && previous.sessionId !== sessionId) {
       await recordReplacement({
         mailboxDir,
         paneName,

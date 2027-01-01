@@ -145,7 +145,7 @@ test("C4: plan-drive drives to completion by default", () => {
     drive,
     /one-unit-per-round stop\s+rule bounds only the agent's turn/
   );
-  assert.match(drive, /A worker `DONE` on unit U<n> means you\n  dispatch U<n\+1> immediately/);
+  assert.match(drive, /A worker `DONE` on unit U<n> means you\n {2}dispatch U<n\+1> immediately/);
 });
 
 /**
@@ -281,7 +281,7 @@ test("104-EXT-2: --renew retires the pane and restarts pinned to --model", () =>
   assert.match(section, /--model <spec>` verbatim so the fresh spawn is pinned/);
   assert.match(section, /Re-resolve the pane address via the name-list op/);
   assert.match(section, /The mailbox identity is still the stream name itself/);
-  assert.match(section, /if the wrapper emits a reuse\n   note, surface it to the operator/);
+  assert.match(section, /if the wrapper emits a reuse\n {3}note, surface it to the operator/);
   assert.match(section, /actual pin state/);
   assert.match(section, /a reuse note means `--model` was not applied/);
 });
@@ -330,16 +330,16 @@ test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-d
     .find((s) => s.startsWith("Interrupted batches"));
   assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
   assert.match(section, /Call `agent_rebind` for this pane before anything else/);
-  assert.match(section, /If the rebind\n   fails, stop and escalate/);
+  assert.match(section, /If the rebind\n {3}fails, stop and escalate/);
   assert.match(section, /`agent_list` shows every pending request/);
   assert.match(
     section,
-    /Reconcile each request against the plan's unit\n   list, your ledger, and worker liveness/,
+    /Reconcile each request against the plan's unit\n {3}list, your ledger, and worker liveness/,
     "pending requests are reconciled against worker liveness"
   );
   assert.match(
     section,
-    /use the name-list op \(the\n   manager-resolution table\) to determine whether the pane behind the\n   stream is still the worker session that took the request/,
+    /use the name-list op \(the\n {3}manager-resolution table\) to determine whether the pane behind the\n {3}stream is still the worker session that took the request/,
     "liveness is checked via the name-list op"
   );
   const residuePos = section.search(/residue check/);
@@ -347,17 +347,17 @@ test("104-EXT-4: resume rebinds, reconciles pending requests, re-waits over re-d
   assert.ok(residuePos !== -1 && rearmPos > residuePos, "residue check precedes any re-wait");
   assert.match(
     section,
-    /instruct the fresh worker to run `agent_rebind` as worker and then\n     execute the pending request/,
+    /instruct the fresh worker to run `agent_rebind` as worker and then\n {5}execute the pending request/,
     "replaced worker recovery: rebind as worker, then execute"
   );
   assert.match(
     section,
-    /When no live worker can be established for the stream, surface the\n     request as operator-gated state alongside the residue check and do\n     not re-dispatch it/,
+    /When no live worker can be established for the stream, surface the\n {5}request as operator-gated state alongside the residue check and do\n {5}not re-dispatch it/,
     "operator-gated fallback when no live worker"
   );
   assert.match(
     section,
-    /the\n     request is re-waited, not re-dispatched \(re-dispatching would run\n     the unit twice\)/,
+    /the\n {5}request is re-waited, not re-dispatched \(re-dispatching would run\n {5}the unit twice\)/,
     "requests are re-waited, not re-dispatched"
   );
 });
@@ -384,7 +384,7 @@ test("104-EXT-5: residue check runs before fresh dispatch and stops on residue",
     .find((s) => s.startsWith("Interrupted batches"));
   assert.ok(section, "plan-drive.md carries the resume/reconciliation section");
   assert.match(section, /run the residue check on each\s+agent's\s+stream worktree/);
-  assert.match(section, /`git status\n   --porcelain`/);
+  assert.match(section, /`git status\n {3}--porcelain`/);
   assert.match(
     section,
     /surface the residue to the\s+operator with the affected unit\(s\)\s+and STOP the drive for that agent/,
