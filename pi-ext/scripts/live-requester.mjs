@@ -52,7 +52,6 @@ import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 import { bindPane, resolvePane } from "../agent-mailbox/identity.mjs";
 import { createTools } from "../agent-mailbox/index.mjs";
 import { recordReplacement } from "../agent-mailbox/rebind.mjs";
-import { STOPPED_REPORT } from "../agent-mailbox/settle.mjs";
 
 const mailboxDir = process.env.MAILBOX_DIR;
 const paneName = process.env.AGENT_PANE ?? process.env.HERDR_PANE_ID ?? null;

@@ -141,7 +141,7 @@ test("EXT-4/EXT-4a: reply during tool rounds queues one follow-up, no mid-run st
  *     Then A sees no duplicate continuation
  */
 test("EXT-4/EXT-4b: duplicate notification and lost-race consume produce no duplicate continuation", async () => {
-	const { mailboxDir, requestId } = await setup();
+	const { mailboxDir, requestId: _requestId } = await setup();
 
 	const sent = [];
 	const seen = new Set();

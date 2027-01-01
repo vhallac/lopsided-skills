@@ -67,9 +67,7 @@ async function startLockHolder(mailboxDir, requestId) {
 		holder.once("error", reject);
 		holder.once("exit", (code) => {
 			reject(
-				new Error(
-					"lock holder exited before locking (" + code + "): " + stderr,
-				),
+				new Error(`lock holder exited before locking (${code}): ${stderr}`),
 			);
 		});
 	});

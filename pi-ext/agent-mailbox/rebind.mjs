@@ -58,7 +58,7 @@ export async function recordReplacement({
 		const entries = await loadReplacements(mailboxDir);
 		entries.push({ paneName, from: fromSessionId, to: toSessionId, at: now });
 		await mkdir(dirname(file), { recursive: true });
-		await writeFile(file, JSON.stringify(entries, null, 2) + "\n");
+		await writeFile(file, `${JSON.stringify(entries, null, 2)}\n`);
 		return entries[entries.length - 1];
 	});
 }

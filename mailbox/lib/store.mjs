@@ -115,7 +115,7 @@ export async function save(dir, record) {
 	await fs.promises.mkdir(dir, { recursive: true });
 	const target = recordPath(dir, record.requestId);
 	const tmp = `${target}.tmp.${process.pid}.${Date.now()}`;
-	const data = JSON.stringify(record, null, 2) + "\n";
+	const data = `${JSON.stringify(record, null, 2)}\n`;
 	const fh = await fs.promises.open(tmp, "w");
 	try {
 		await fh.writeFile(data);

@@ -399,7 +399,9 @@ function cancelExecute(options) {
 	return recoveryExecute(options, {
 		tool: "agent_cancel",
 		run: async ({ params }) => {
-			const { cancelled, hadActiveWait } = cancelWait(params.requestId);
+			const { cancelled: _cancelled, hadActiveWait } = cancelWait(
+				params.requestId,
+			);
 			if (!hadActiveWait) {
 				return {
 					content: [

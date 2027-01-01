@@ -327,7 +327,7 @@ function sleep(ms) {
 // R3.F2 stale test exercised, added after the round-3 review found the
 // earlier "included" wording outran the actual suite).
 
-async function concurrencyProbes(dir) {
+async function concurrencyProbes(_dir) {
 	const results = {};
 	for (const [name, setup, cmds] of [
 		[
@@ -1630,13 +1630,13 @@ test("R2.F3 regression: consume acknowledges the reply before marking delivered"
 	process.env.MAILBOX_FAIL_SAVE = "1";
 	let code = 0,
 		stdout = "",
-		stderr = "";
+		_stderr = "";
 	try {
 		stdout = run(dir, "consume", "--id", "r1", "--requester", "q1");
 	} catch (e) {
 		code = e.status;
 		stdout = e.stdout;
-		stderr = e.stderr;
+		_stderr = e.stderr;
 	}
 	delete process.env.MAILBOX_FAIL_SAVE;
 	// the requester received the reply BEFORE the mark failed to land
@@ -2368,7 +2368,7 @@ function guarSystemctl(...args) {
 }
 
 function guarShellQuote(value) {
-	return "'" + String(value).replaceAll("'", "'\"'\"'") + "'";
+	return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
 }
 
 function guarCpuStatPath(controlGroup) {
@@ -2783,7 +2783,7 @@ test("R5.F3: a legacy record without a lock file still operates and is serialize
 	// legacy record: written directly, the way a pre-locking version left it
 	fs.writeFileSync(
 		path.join(dir, "r1.json"),
-		JSON.stringify(
+		`${JSON.stringify(
 			{
 				requestId: "r1",
 				requester: "q1",
@@ -2806,7 +2806,7 @@ test("R5.F3: a legacy record without a lock file still operates and is serialize
 			},
 			null,
 			2,
-		) + "\n",
+		)}\n`,
 	);
 	assert.ok(
 		!fs.existsSync(path.join(dir, "r1.json.lock")),
@@ -2850,7 +2850,7 @@ test("R6.F4: a lazy lock-acquisition failure is rejected-class exit 3, never a r
 	// legacy record: written directly, no lock file — the A-1 lazy creation path
 	fs.writeFileSync(
 		path.join(dir, "r1.json"),
-		JSON.stringify(
+		`${JSON.stringify(
 			{
 				requestId: "r1",
 				requester: "q1",
@@ -2868,7 +2868,7 @@ test("R6.F4: a lazy lock-acquisition failure is rejected-class exit 3, never a r
 			},
 			null,
 			2,
-		) + "\n",
+		)}\n`,
 	);
 	// r-x on the store directory: the no-create open sees the missing lock
 	// file as ENOENT (.missing), and the A-1 lazy creation then fails its

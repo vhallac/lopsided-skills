@@ -47,7 +47,7 @@ export async function bindPane({
 		const bindings = await loadBindings(mailboxDir);
 		bindings[paneName] = { sessionId, boundAt: now };
 		await mkdir(dirname(file), { recursive: true });
-		await writeFile(file, JSON.stringify(bindings, null, 2) + "\n");
+		await writeFile(file, `${JSON.stringify(bindings, null, 2)}\n`);
 		return bindings[paneName];
 	});
 }
