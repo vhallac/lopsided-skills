@@ -8,8 +8,9 @@
 // (EXT-4b). Probes run only at turn boundaries (session_start, turn_end) and
 // on an idle poll timer — never mid-run — so a reply that arrives during tool
 // rounds is queued until the next boundary (EXT-4a).
-import { list } from "../../mailbox/lib/list.mjs";
+
 import { storeDir } from "../../mailbox/lib/store.mjs";
+import { list } from "./list.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 const CONSUMED_PREFIX = "delivered reply for ";
@@ -57,11 +58,17 @@ export async function probeDeliveries({
 	sendMessage,
 	seen = new Set(),
 	runMailbox: runMailboxImpl = defaultRunMailbox,
+	listOperation,
+	listTimeoutMs,
 }) {
 	if (!mailboxDir || !requesterIdentity) return { delivered: [] };
 	let listed;
 	try {
-		listed = await list(mailboxDir, { pendingOnly: false });
+		listed = await list(mailboxDir, {
+			pendingOnly: false,
+			operation: listOperation,
+			timeoutMs: listTimeoutMs,
+		});
 	} catch {
 		return { delivered: [] };
 	}
@@ -139,6 +146,8 @@ export function createDeliveryHooks(pi, options = {}) {
 					requesterIdentity,
 					seen,
 					sendMessage: (message, opts) => pi.sendMessage(message, opts),
+					listOperation: options.listOperation,
+					listTimeoutMs: options.listTimeoutMs,
 				});
 			} catch {
 				// Delivery is best-effort: the mailbox persists the reply and a later

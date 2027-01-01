@@ -9,8 +9,9 @@
 // in the mailbox (decision 011 boundary), pending agent_wait watchers
 // resolve through their final show and queued follow-up deliveries pick the
 // outcome up at the next delivery probe — no extra signaling needed.
-import { list } from "../../mailbox/lib/list.mjs";
+
 import { resolvePane } from "./identity.mjs";
+import { list } from "./list.mjs";
 import { replyOutcome } from "./reply.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
@@ -46,6 +47,8 @@ export async function settlePendingOnShutdown({
 	report = STOPPED_REPORT,
 	runMailbox: runMailboxImpl = defaultRunMailbox,
 	resolvePane: resolvePaneImpl = resolvePane,
+	listOperation,
+	listTimeoutMs,
 }) {
 	if (!mailboxDir) return { settled: [] };
 
@@ -58,7 +61,11 @@ export async function settlePendingOnShutdown({
 
 	let listed;
 	try {
-		listed = await list(mailboxDir, { pendingOnly: false });
+		listed = await list(mailboxDir, {
+			pendingOnly: false,
+			operation: listOperation,
+			timeoutMs: listTimeoutMs,
+		});
 	} catch {
 		return { settled: [] };
 	}

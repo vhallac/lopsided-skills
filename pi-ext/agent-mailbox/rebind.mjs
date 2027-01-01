@@ -13,9 +13,8 @@
 // shared in-process operation.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
-import { list } from "../../mailbox/lib/list.mjs";
 import { withStateLock } from "./extlock.mjs";
+import { list } from "./list.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 /** Path of the session-replacement journal inside the mailbox dir namespace. */
@@ -95,6 +94,8 @@ export async function rebindRole({
 	fromIdentity,
 	toIdentity,
 	runMailbox: runMailboxImpl = defaultRunMailbox,
+	listOperation,
+	listTimeoutMs,
 }) {
 	if (!mailboxDir) throw new TypeError("mailboxDir required");
 	if (role !== "requester" && role !== "worker")
@@ -110,7 +111,11 @@ export async function rebindRole({
 	}
 	if (!toIdentity || typeof toIdentity !== "string")
 		throw new TypeError("toIdentity required");
-	const listed = await list(mailboxDir, { pendingOnly: false });
+	const listed = await list(mailboxDir, {
+		pendingOnly: false,
+		operation: listOperation,
+		timeoutMs: listTimeoutMs,
+	});
 	const ids = listed.records.map((record) => record.requestId).filter(Boolean);
 	const rebound = [];
 	for (const requestId of ids) {
@@ -176,6 +181,8 @@ export async function rebindPaneRequests({
 	paneName,
 	toIdentity,
 	runMailbox: runMailboxImpl = defaultRunMailbox,
+	listOperation,
+	listTimeoutMs,
 }) {
 	const entries = (await loadReplacements(mailboxDir)).filter(
 		(entry) => entry.paneName === paneName,
@@ -199,6 +206,8 @@ export async function rebindPaneRequests({
 			fromIdentity: fromIdentities,
 			toIdentity: target,
 			runMailbox: runMailboxImpl,
+			listOperation,
+			listTimeoutMs,
 		});
 		// A request whose registered identity matches in both roles (the pane
 		// requested from and replied on the same identity) is rebound twice —

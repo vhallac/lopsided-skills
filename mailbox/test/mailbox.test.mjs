@@ -1844,6 +1844,45 @@ test("Shared list returns sorted live records and warnings", async () => {
 	]);
 });
 
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_shared_list_skips_fifo
+// claim text: shared enumeration returns a valid record and skips a FIFO with the existing damaged-file warning
+// scenario: Scenario: R1.F2: shared list skips a FIFO record entry with a warning
+//   Given a store containing a valid record and a FIFO named bad.json with no writer
+//   When the shared list operation enumerates the store
+//   Then the valid record is returned within the test bound
+//   And the FIFO is skipped and retained in the damaged-file warning
+test("R1.F2: shared list skips a FIFO record entry with a warning", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "good.json", {
+		requestId: "good",
+		state: "pending",
+		reply: null,
+	});
+	execFileSync("mkfifo", [path.join(dir, "bad.json")]);
+	const moduleUrl = new URL("../lib/list.mjs", import.meta.url).href;
+	const output = execFileSync(
+		process.execPath,
+		[
+			"--input-type=module",
+			"-e",
+			`
+        import { list } from ${JSON.stringify(moduleUrl)};
+        const result = await list(${JSON.stringify(dir)});
+        process.stdout.write(JSON.stringify(result));
+      `,
+		],
+		{ encoding: "utf8", timeout: 2000 },
+	);
+	const result = JSON.parse(output);
+	assert.deepEqual(
+		result.records.map((record) => record.requestId),
+		["good"],
+	);
+	assert.deepEqual(result.warnings, [
+		{ code: "unparseable-store-file", files: ["bad.json"] },
+	]);
+});
+
 /**
  * claim: issue-150-SC-3/3/cli-output-and-warning-routing
  * claim text: the CLI preserves tab-separated output and warning routing

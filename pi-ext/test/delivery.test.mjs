@@ -16,9 +16,11 @@ import {
 	deliveryMessage,
 	probeDeliveries,
 } from "../agent-mailbox/delivery.mjs";
+
 import { bindPane } from "../agent-mailbox/identity.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
+import { withinExternalGuard } from "./external-guard.mjs";
 
 async function setup({ status = "DONE", report = "checks pass, 17/17" } = {}) {
 	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-delivery-"));
@@ -64,6 +66,34 @@ test("delivery enumeration failure is fail-open", async () => {
 		requesterIdentity: "sess-requester-a",
 		sendMessage: (message) => sent.push(message),
 	});
+
+	assert.deepEqual(result, { delivered: [] });
+	assert.equal(sent.length, 0);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_delivery_returns_no_deliveries_on_timeout
+// claim text: delivery returns no deliveries and sends no follow-up when enumeration exceeds its bound
+// scenario: Scenario: R1.F2: delivery returns no deliveries when enumeration exceeds its bound
+//   Given a caller-supplied enumeration that never completes
+//   And a short injected enumeration bound with a longer external test guard
+//   When delivery enumerates request records
+//   Then delivery returns no deliveries within the external guard
+//   And no follow-up message is sent
+test("R1.F2: delivery returns no deliveries when enumeration exceeds its bound", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-delivery-timeout-"),
+	);
+	const sent = [];
+	const result = await withinExternalGuard(
+		probeDeliveries({
+			mailboxDir,
+			requesterIdentity: "sess-requester-a",
+			listOperation: () => new Promise(() => {}),
+			listTimeoutMs: 25,
+			sendMessage: (message) => sent.push(message),
+		}),
+		"delivery enumeration",
+	);
 
 	assert.deepEqual(result, { delivered: [] });
 	assert.equal(sent.length, 0);

@@ -7,6 +7,7 @@
 // pending — the request itself is never cancelled.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ import {
 } from "../agent-mailbox/recovery.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
+import { withinExternalGuard } from "./external-guard.mjs";
 
 function fakePi() {
 	const registered = [];
@@ -403,6 +405,73 @@ test("agent_list surfaces mailbox failures as tool errors", async () => {
 	assert.equal(result.details.error, true);
 	assert.match(result.details.reason, /cannot read store directory/);
 	assert.match(result.details.reason, /ENOTDIR/);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_agent_list_skips_fifo
+// claim text: a public agent_list call returns valid records without hanging on a FIFO and does not surface the warning
+// scenario: Scenario: R1.F2: agent_list skips a FIFO record entry without hanging
+//   Given a public agent_list tool whose store contains a valid record and an unopened FIFO named bad.json
+//   When the tool enumerates with a short injected bound and a longer external guard
+//   Then the valid record is returned within the external guard
+//   And the successful tool result does not surface the damaged-file warning
+test("R1.F2: agent_list skips a FIFO record entry without hanging", async () => {
+	const { mailboxDir, requestId } = await setup();
+	execFileSync("mkfifo", [join(mailboxDir, "bad.json")]);
+	const moduleUrl = new URL("../agent-mailbox/index.mjs", import.meta.url).href;
+	const script = `
+    import { createTools } from ${JSON.stringify(moduleUrl)};
+    const tool = createTools({
+      mailboxDir: ${JSON.stringify(mailboxDir)},
+      listTimeoutMs: 100,
+    }).find((tool) => tool.name === "agent_list");
+    const result = await tool.execute("call-1", {});
+    process.stdout.write(JSON.stringify(result));
+  `;
+	const output = execFileSync(
+		process.execPath,
+		["--input-type=module", "-e", script],
+		{
+			encoding: "utf8",
+			timeout: 2000,
+		},
+	);
+	const result = JSON.parse(output);
+
+	assert.equal(result.details.error, undefined);
+	assert.deepEqual(
+		result.details.records.map((record) => record.requestId),
+		[requestId],
+	);
+	assert.equal(result.content[0].text.includes("bad.json"), false);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_agent_list_surfaces_enumeration_timeout
+// claim text: a public agent_list call returns its surfaced-error result when enumeration exceeds the caller bound
+// scenario: Scenario: R1.F2: agent_list surfaces an enumeration timeout within the caller bound
+//   Given a public agent_list tool with a caller-supplied enumeration that never completes
+//   And a short injected enumeration bound with a longer external test guard
+//   When the tool enumerates request records
+//   Then the tool returns its surfaced-error result within the external guard
+//   And the error identifies the enumeration timeout
+test("R1.F2: agent_list surfaces an enumeration timeout within the caller bound", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-recovery-timeout-"),
+	);
+	const tool = toolByName(
+		createTools({
+			mailboxDir,
+			listOperation: () => new Promise(() => {}),
+			listTimeoutMs: 25,
+		}),
+		"agent_list",
+	);
+	const result = await withinExternalGuard(
+		tool.execute("call-1", {}),
+		"agent_list enumeration",
+	);
+
+	assert.equal(result.details.error, true);
+	assert.match(result.details.reason, /enumeration timed out/);
 });
 
 /**

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
+
 import { bindPane } from "../agent-mailbox/identity.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
@@ -19,6 +20,7 @@ import {
 	settlePendingOnShutdown,
 } from "../agent-mailbox/settle.mjs";
 import { waitForOutcome } from "../agent-mailbox/wait.mjs";
+import { withinExternalGuard } from "./external-guard.mjs";
 
 async function setup() {
 	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-"));
@@ -55,6 +57,37 @@ test("settle enumeration failure is fail-open", async () => {
 	});
 
 	assert.deepEqual(result, { settled: [] });
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_settle_returns_no_settlements_on_timeout
+// claim text: settle returns no settlements and sends no reply when enumeration exceeds its bound
+// scenario: Scenario: R1.F2: settle returns no settlements when enumeration exceeds its bound
+//   Given a caller-supplied enumeration that never completes
+//   And a short injected enumeration bound with a longer external test guard
+//   When settle enumerates request records
+//   Then settle returns no settlements within the external guard
+//   And no reply command is sent
+test("R1.F2: settle returns no settlements when enumeration exceeds its bound", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-settle-timeout-"),
+	);
+	const commands = [];
+	const result = await withinExternalGuard(
+		settlePendingOnShutdown({
+			mailboxDir,
+			workerIdentity: "sess-worker-b",
+			listOperation: () => new Promise(() => {}),
+			listTimeoutMs: 25,
+			runMailbox: async ({ args }) => {
+				commands.push(args);
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		}),
+		"settle enumeration",
+	);
+
+	assert.deepEqual(result, { settled: [] });
+	assert.deepEqual(commands, []);
 });
 
 /**

@@ -4,7 +4,6 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-
 import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 import { LockBusyError, withStateLock } from "../agent-mailbox/extlock.mjs";
 import {
@@ -22,6 +21,7 @@ import {
 } from "../agent-mailbox/rebind.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
+import { withinExternalGuard } from "./external-guard.mjs";
 
 test("bindings live under <mailboxDir>/ext, not in the store root", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "agent-mailbox-"));
@@ -412,6 +412,40 @@ test("rebind enumeration failure remains surfaced", async () => {
 			/cannot read store directory/.test(err.message) &&
 			/ENOTDIR/.test(err.message),
 	);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_rebind_surfaces_enumeration_timeout
+// claim text: rebind surfaces an enumeration timeout and sends no rebind command when enumeration exceeds its bound
+// scenario: Scenario: R1.F2: rebind surfaces an enumeration timeout
+//   Given a caller-supplied enumeration that never completes
+//   And a short injected enumeration bound with a longer external test guard
+//   When rebind enumerates request records
+//   Then rebind surfaces a timeout error within the external guard
+//   And no rebind command is sent
+test("R1.F2: rebind surfaces an enumeration timeout", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-rebind-timeout-"),
+	);
+	const commands = [];
+	const error = await withinExternalGuard(
+		rebindRequester({
+			mailboxDir,
+			fromIdentity: "old",
+			toIdentity: "new",
+			listOperation: () => new Promise(() => {}),
+			listTimeoutMs: 25,
+			runMailbox: async ({ args }) => {
+				commands.push(args);
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		}).then(
+			() => null,
+			(err) => err,
+		),
+		"rebind enumeration",
+	);
+	assert.match(error?.message ?? "", /enumeration timed out/);
+	assert.deepEqual(commands, []);
 });
 
 /**

@@ -29,9 +29,14 @@ export async function list(dir, { pendingOnly = false } = {}) {
 			continue;
 		let record;
 		try {
-			record = JSON.parse(
-				await fs.promises.readFile(path.join(dir, name), "utf8"),
-			);
+			const filePath = path.join(dir, name);
+			const stats = await fs.promises.lstat(filePath);
+			// Never open a non-regular entry: reading a FIFO can block forever.
+			if (!stats.isFile()) {
+				damaged.push(name);
+				continue;
+			}
+			record = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
 		} catch {
 			// A damaged or unreadable file must not wedge pending discovery
 			// (R1.F3/R2.F2): skip it with a warning; the exit code stays within

@@ -253,6 +253,8 @@ function rebindExecute(options) {
 				mailboxDir,
 				paneName,
 				toIdentity: params.toIdentity,
+				listOperation: options.listOperation,
+				listTimeoutMs: options.listTimeoutMs,
 			});
 			if (!result) {
 				return {
@@ -325,6 +327,8 @@ function listExecute(options) {
 			const records = await listRecoverable({
 				mailboxDir,
 				pendingOnly: params.pendingOnly === true,
+				listOperation: options.listOperation,
+				listTimeoutMs: options.listTimeoutMs,
 			});
 			const lines = records.map(
 				(r) =>
@@ -650,7 +654,12 @@ export default function agentMailboxExtension(pi, options = {}) {
 		// show; queued follow-up deliveries pick the outcome up at the next
 		// delivery probe.
 		const paneName = options.paneName ?? resolvePaneName(options);
-		settlePendingOnShutdown({ mailboxDir, workerPane: paneName }).catch(() => {
+		settlePendingOnShutdown({
+			mailboxDir,
+			workerPane: paneName,
+			listOperation: options.listOperation,
+			listTimeoutMs: options.listTimeoutMs,
+		}).catch(() => {
 			// Best-effort: if the sweep fails, the request stays pending and
 			// remains inspectable (agent_wait timeout path still applies).
 		});
