@@ -3,8 +3,9 @@
 // delivery so replies become inspectable state (RC-2), and cancel a blocked
 // agent_wait without losing the request (RC-3).
 //
-// Decision 011: the mailbox CLI is the only integration boundary —
-// inspection, pause, and resume go through `mailbox list/show/pause/resume`.
+// Decision 011 keeps non-list CLI commands at the integration boundary;
+// decision 021 moves list enumeration to the shared operation. Inspection
+// uses that operation plus `mailbox show`; pause and resume use the CLI.
 // Cancelling a WAIT is in-process only: it aborts the extension's active
 // watcher; it NEVER calls `mailbox cancel`, which would cancel the request
 // itself and destroy the reply obligation (a cancelled record binds no outcome).
@@ -13,6 +14,7 @@
 // cancelled, committed delivery is retained, and a later agent_wait returns
 // the persisted outcome without another delivery; otherwise the request
 // remains pending (EXT-4c unchanged).
+import { list } from "./list.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 /** In-process registry of active agent_wait watchers, keyed by requestId. */
@@ -65,21 +67,16 @@ export async function listRecoverable({
 	mailboxDir,
 	pendingOnly = false,
 	runMailbox: runMailboxImpl = defaultRunMailbox,
+	listOperation,
+	listTimeoutMs,
 } = {}) {
 	if (!mailboxDir) throw new TypeError("mailboxDir required");
-	const listed = await runMailboxImpl({
-		mailboxDir,
-		args: pendingOnly ? ["list", "--pending"] : ["list"],
+	const listed = await list(mailboxDir, {
+		pendingOnly,
+		operation: listOperation,
+		timeoutMs: listTimeoutMs,
 	});
-	if (listed.code !== 0) {
-		throw new TypeError(
-			`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`,
-		);
-	}
-	const ids = listed.stdout
-		.split("\n")
-		.map((line) => line.split("\t")[0].trim())
-		.filter(Boolean);
+	const ids = listed.records.map((record) => record.requestId).filter(Boolean);
 	const records = [];
 	for (const requestId of ids) {
 		const shown = await runMailboxImpl({

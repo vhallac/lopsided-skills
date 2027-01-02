@@ -8,11 +8,13 @@
 // explicit rebind (RC-4): the operator (or the replacement session itself)
 // calls agent_rebind, which records the replacement at session_start and
 // rebinds the pending requests' requester identity to the replacement
-// session via `mailbox rebind` (decision 011: the CLI is the only
-// integration boundary).
+// session via `mailbox rebind`. Decision 011 keeps non-list CLI commands at
+// the integration boundary; decision 021 moves only list enumeration to the
+// shared in-process operation.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { withStateLock } from "./extlock.mjs";
+import { list } from "./list.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
 /** Path of the session-replacement journal inside the mailbox dir namespace. */
@@ -92,6 +94,8 @@ export async function rebindRole({
 	fromIdentity,
 	toIdentity,
 	runMailbox: runMailboxImpl = defaultRunMailbox,
+	listOperation,
+	listTimeoutMs,
 }) {
 	if (!mailboxDir) throw new TypeError("mailboxDir required");
 	if (role !== "requester" && role !== "worker")
@@ -107,16 +111,12 @@ export async function rebindRole({
 	}
 	if (!toIdentity || typeof toIdentity !== "string")
 		throw new TypeError("toIdentity required");
-	const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
-	if (listed.code !== 0) {
-		throw new TypeError(
-			`mailbox list failed (exit ${listed.code}): ${(listed.stderr || listed.stdout).trim()}`,
-		);
-	}
-	const ids = listed.stdout
-		.split("\n")
-		.map((line) => line.split("\t")[0].trim())
-		.filter(Boolean);
+	const listed = await list(mailboxDir, {
+		pendingOnly: false,
+		operation: listOperation,
+		timeoutMs: listTimeoutMs,
+	});
+	const ids = listed.records.map((record) => record.requestId).filter(Boolean);
 	const rebound = [];
 	for (const requestId of ids) {
 		const shown = await runMailboxImpl({
@@ -181,6 +181,8 @@ export async function rebindPaneRequests({
 	paneName,
 	toIdentity,
 	runMailbox: runMailboxImpl = defaultRunMailbox,
+	listOperation,
+	listTimeoutMs,
 }) {
 	const entries = (await loadReplacements(mailboxDir)).filter(
 		(entry) => entry.paneName === paneName,
@@ -194,9 +196,9 @@ export async function rebindPaneRequests({
 	const rebound = [];
 	// The traversal itself is rebindRole's (R1.F3): one implementation of the
 	// list → show → filter → rebind walk for both callers. One rebindRole call
-	// per role with the full from-identity set (R2.F2): the mailbox list is
-	// read once per role (2 list calls total), not once per (role, identity)
-	// pair.
+	// per role with the full from-identity set (R2.F2): the shared list
+	// operation is read once per role (2 list calls total), not once per
+	// (role, identity) pair.
 	for (const role of ["requester", "worker"]) {
 		const { rebound: roleRebound } = await rebindRole({
 			mailboxDir,
@@ -204,6 +206,8 @@ export async function rebindPaneRequests({
 			fromIdentity: fromIdentities,
 			toIdentity: target,
 			runMailbox: runMailboxImpl,
+			listOperation,
+			listTimeoutMs,
 		});
 		// A request whose registered identity matches in both roles (the pane
 		// requested from and replied on the same identity) is rebound twice —

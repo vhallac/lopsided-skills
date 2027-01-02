@@ -8,9 +8,9 @@ import { realpathSync, watch } from "node:fs";
 import { rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { list } from "./lib/list.mjs";
 import {
 	isPending,
-	list,
 	load,
 	recordPath,
 	StoreError,
@@ -248,9 +248,12 @@ export async function watchRecord(
 	});
 }
 
-async function main(argv) {
+export async function main(
+	argv,
+	{ list: listImpl = list, storeDir: storeDirImpl = storeDir } = {},
+) {
 	const [command, ...rest] = argv;
-	const dir = storeDir();
+	const dir = storeDirImpl();
 	const { opts, positional } = parseArgs(rest);
 	if (positional.length)
 		fail(STATUS_EXIT.usage, `unexpected argument: ${positional[0]}`);
@@ -632,7 +635,16 @@ async function main(argv) {
 			break;
 		}
 		case "list": {
-			const records = await list(dir, { pendingOnly: Boolean(opts.pending) });
+			const { records, warnings } = await listImpl(dir, {
+				pendingOnly: Boolean(opts.pending),
+			});
+			for (const warning of warnings) {
+				if (warning.code === "unparseable-store-file") {
+					console.error(
+						`mailbox: warning: skipping unparseable store file(s): ${warning.files.join(", ")}`,
+					);
+				}
+			}
 			for (const record of records) {
 				console.log(
 					`${record.requestId}\t${record.state}\t${isPending(record) ? "no-outcome" : "has-outcome"}`,

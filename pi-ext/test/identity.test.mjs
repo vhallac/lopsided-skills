@@ -1,10 +1,9 @@
 // Session identity module unit tests (scaffold contract, unit-001).
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-
 import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
 import { LockBusyError, withStateLock } from "../agent-mailbox/extlock.mjs";
 import {
@@ -22,6 +21,7 @@ import {
 } from "../agent-mailbox/rebind.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
+import { withinExternalGuard } from "./external-guard.mjs";
 
 test("bindings live under <mailboxDir>/ext, not in the store root", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "agent-mailbox-"));
@@ -391,6 +391,151 @@ test("rebindRequester rebinds every undelivered request of the old identity and 
 	// The untouched request keeps its own requester.
 	const shown = await runMailbox({ mailboxDir, args: ["show", "--id", other] });
 	assert.equal(JSON.parse(shown.stdout).requester, "someone-else");
+});
+
+/**
+ * claim: issue-150-EXT-4/E4a-rebind/rebind-enumeration-error-is-surfaced
+ * claim text: rebind preserves surfaced enumeration errors
+ * scenario: Scenario: Rebind preserves surfaced enumeration failure behavior
+ *   Given rebind receives an enumeration failure
+ *   When rebind runs
+ *   Then its existing surfaced error behavior is preserved
+ */
+test("rebind enumeration failure remains surfaced", async () => {
+	const root = await mkdtemp(join(tmpdir(), "agent-mailbox-rebind-"));
+	const mailboxDir = join(root, "not-a-directory");
+	await writeFile(mailboxDir, "not a directory");
+
+	await assert.rejects(
+		rebindRequester({ mailboxDir, fromIdentity: "old", toIdentity: "new" }),
+		(err) =>
+			/cannot read store directory/.test(err.message) &&
+			/ENOTDIR/.test(err.message),
+	);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_rebind_surfaces_enumeration_timeout
+// claim text: rebind surfaces an enumeration timeout and sends no rebind command when enumeration exceeds its bound
+// scenario: Scenario: R1.F2: rebind surfaces an enumeration timeout
+//   Given a caller-supplied enumeration that never completes
+//   And a short injected enumeration bound with a longer external test guard
+//   When rebind enumerates request records
+//   Then rebind surfaces a timeout error within the external guard
+//   And no rebind command is sent
+test("R1.F2: rebind surfaces an enumeration timeout", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-rebind-timeout-"),
+	);
+	const commands = [];
+	const error = await withinExternalGuard(
+		rebindRequester({
+			mailboxDir,
+			fromIdentity: "old",
+			toIdentity: "new",
+			listOperation: () => new Promise(() => {}),
+			listTimeoutMs: 25,
+			runMailbox: async ({ args }) => {
+				commands.push(args);
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		}).then(
+			() => null,
+			(err) => err,
+		),
+		"rebind enumeration",
+	);
+	assert.match(error?.message ?? "", /enumeration timed out/);
+	assert.deepEqual(commands, []);
+});
+
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_rebind_delegates_to_shared_list
+// claim text: rebind consumes the sentinel structured record through the caller-supplied shared operation without a list subprocess
+// scenario: Scenario: R1.F1: rebind delegates enumeration to the shared list operation
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   And the mailbox runner records every command
+//   When rebind enumerates request records
+//   Then rebind consumes the sentinel structured record
+//   And the shared operation receives the resolved directory and pendingOnly false
+//   And the runner log contains no list command
+test("R1.F1: rebind delegates enumeration to the shared list operation", async () => {
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-rebind-f1-"));
+	const requestId = "sentinel-rebind";
+	const listCalls = [];
+	const commands = [];
+	const record = {
+		requestId,
+		requester: "old",
+		worker: "other",
+		state: "dispatched",
+		reply: null,
+		delivered: false,
+	};
+
+	const { rebound } = await rebindRequester({
+		mailboxDir,
+		fromIdentity: "old",
+		toIdentity: "new",
+		listOperation: async (dir, options) => {
+			listCalls.push({ dir, options });
+			return { records: [record], warnings: [] };
+		},
+		runMailbox: async ({ args }) => {
+			commands.push(args);
+			if (args[0] === "list") throw new Error("list subprocess is forbidden");
+			if (args[0] === "show") {
+				return { code: 0, stdout: JSON.stringify(record), stderr: "" };
+			}
+			if (args[0] === "rebind") {
+				return {
+					code: 0,
+					stdout: `rebound ${requestId} to requester "new"`,
+					stderr: "",
+				};
+			}
+			throw new Error(`unexpected mailbox command: ${args.join(" ")}`);
+		},
+	});
+
+	assert.deepEqual(listCalls, [
+		{ dir: mailboxDir, options: { pendingOnly: false } },
+	]);
+	assert.deepEqual(rebound, [requestId]);
+	assert.ok(commands.some((args) => args[0] === "show"));
+	assert.ok(commands.some((args) => args[0] === "rebind"));
+	assert.equal(
+		commands.some((args) => args[0] === "list"),
+		false,
+	);
+});
+
+/**
+ * claim: issue-150-EXT-2b/E2b-rebind/rebind-damaged-file-warning-is-not-surfaced
+ * claim text: a successful rebind enumeration ignores damaged-file warnings
+ * scenario: Scenario: Rebind success path does not surface damaged-file warnings
+ *   Given a successful rebind list result contains damaged-file warnings
+ *   When rebind completes
+ *   Then the warnings are not surfaced as tool errors or success-path output
+ */
+test("rebind does not surface damaged-file warnings", async (t) => {
+	const { mailboxDir, requestId } = await replacedPaneSetup();
+	await writeFile(join(mailboxDir, "bad.json"), "garbage{");
+	const output = [];
+	t.mock.method(console, "error", (...args) => output.push(args.join(" ")));
+	t.mock.method(console, "warn", (...args) => output.push(args.join(" ")));
+
+	const { rebound } = await rebindRequester({
+		mailboxDir,
+		fromIdentity: "sess-1",
+		toIdentity: "sess-2",
+	});
+
+	assert.deepEqual(rebound, [requestId]);
+	assert.deepEqual(output, []);
+	const shown = JSON.parse(
+		(await runMailbox({ mailboxDir, args: ["show", "--id", requestId] }))
+			.stdout,
+	);
+	assert.equal(shown.requester, "sess-2");
 });
 
 test("recordReplacement appends and latestReplacement returns the newest entry per pane", async () => {

@@ -15,8 +15,9 @@ import { test } from "node:test";
 const CLI = new URL("../mailbox.mjs", import.meta.url).pathname;
 
 import { promisify } from "node:util";
+import { list as sharedList } from "../lib/list.mjs";
 import { load, save } from "../lib/store.mjs";
-import { watchRecord } from "../mailbox.mjs";
+import { main, watchRecord } from "../mailbox.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -235,6 +236,10 @@ function makeDir() {
 	return fs.mkdtempSync(path.join(os.tmpdir(), "mailbox-test-"));
 }
 
+function writeRecord(dir, name, record) {
+	fs.writeFileSync(path.join(dir, name), JSON.stringify(record));
+}
+
 function setupWatch(dir) {
 	run(
 		dir,
@@ -315,6 +320,104 @@ function assertWatchRunning(watch, context) {
 
 function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runListProcess(dir, { shared = false } = {}) {
+	const args = shared
+		? [
+				"--input-type=module",
+				"-e",
+				`
+          import { list } from ${JSON.stringify(new URL("../lib/list.mjs", import.meta.url).href)};
+          const result = await list(process.env.MAILBOX_DIR);
+          process.stdout.write(JSON.stringify(result));
+        `,
+			]
+		: [CLI, "list"];
+	try {
+		const { stdout, stderr } = await execFileP(process.execPath, args, {
+			env: { ...process.env, MAILBOX_DIR: dir },
+			encoding: "utf8",
+			timeout: 5000,
+		});
+		return { code: 0, stdout, stderr };
+	} catch (err) {
+		return {
+			code: typeof err.code === "number" ? err.code : 1,
+			stdout: err.stdout ?? "",
+			stderr: err.stderr ?? "",
+		};
+	}
+}
+
+async function withRenameGate(dir, requestId, args, scenario) {
+	const gateDir = makeDir();
+	const child = spawn(
+		process.execPath,
+		[
+			"--import",
+			new URL("./rename-gate.mjs", import.meta.url).pathname,
+			CLI,
+			...args,
+		],
+		{
+			env: {
+				...process.env,
+				MAILBOX_DIR: dir,
+				MAILBOX_TEST_RENAME_GATE_DIR: gateDir,
+				MAILBOX_TEST_RENAME_GATE_ID: requestId,
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		},
+	);
+	let stdout = "";
+	let stderr = "";
+	child.stdout.setEncoding("utf8");
+	child.stderr.setEncoding("utf8");
+	child.stdout.on("data", (chunk) => {
+		stdout += chunk;
+	});
+	child.stderr.on("data", (chunk) => {
+		stderr += chunk;
+	});
+	const closed = new Promise((resolve) => {
+		child.on("error", (error) =>
+			resolve({
+				code: 1,
+				signal: null,
+				stdout,
+				stderr: `${stderr}\n${error.message}`,
+			}),
+		);
+		child.on("close", (code, signal) =>
+			resolve({ code, signal, stdout, stderr }),
+		);
+	});
+	const release = async () => {
+		fs.writeFileSync(path.join(gateDir, "release"), "release");
+		const result = await closed;
+		assert.equal(result.code, 0, `writer failed: ${result.stderr}`);
+	};
+	try {
+		const paused = path.join(gateDir, "paused");
+		const deadline = Date.now() + 5000;
+		while (!fs.existsSync(paused)) {
+			if (child.exitCode !== null || child.signalCode !== null) {
+				throw new Error(`writer exited before rename gate: ${stderr}`);
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(`writer did not reach rename gate: ${stderr}`);
+			}
+			await sleep(10);
+		}
+		await scenario(release);
+	} finally {
+		fs.writeFileSync(path.join(gateDir, "release"), "release");
+		if (child.exitCode === null && child.signalCode === null)
+			child.kill("SIGKILL");
+		await closed;
+		fs.rmSync(gateDir, { recursive: true, force: true });
+	}
 }
 
 // --- R2.F1: concurrency (real concurrent processes) ---
@@ -1734,6 +1837,181 @@ test("R1.F3 regression: corrupt store file does not wedge discovery or crash the
 	assert.equal(JSON.parse(run(dir, "show", "--id", "r1")).requestId, "r1");
 });
 
+// claim: pr-151-review-r1-EXT-2/PR151:R1.F3/r1_f3_atomic_replacement
+// claim text: real CLI and shared-list processes see only complete live records during atomic replacement
+// scenario: Scenario: R1.F3: real-process list during atomic replacement returns only complete live records
+//   Given a real writer process paused after its temporary write and before atomic rename
+//   When separate real CLI-list and shared-list processes enumerate before the writer is released
+//   Then both enumeration results stay within the expected success and exit vocabulary
+//   And only complete old-or-new live records are returned
+//   And temporary entries are neither returned nor warned about
+//   And the released writer leaves a complete final record
+test("R1.F3: real-process list during atomic replacement returns only complete live records", async () => {
+	const dir = makeDir();
+	run(
+		dir,
+		"register",
+		"--id",
+		"r1",
+		"--requester",
+		"q1",
+		"--worker",
+		"w1",
+		"--instruction",
+		"i",
+	);
+	const before = JSON.parse(run(dir, "show", "--id", "r1"));
+
+	await withRenameGate(
+		dir,
+		"r1",
+		["dispatch", "--id", "r1"],
+		async (release) => {
+			const temporary = fs
+				.readdirSync(dir)
+				.find((name) => name.startsWith("r1.json.tmp."));
+			assert.ok(temporary, "writer did not stage a temporary record");
+			const [cli, shared] = await Promise.all([
+				runListProcess(dir),
+				runListProcess(dir, { shared: true }),
+			]);
+			assertWithinVocabulary(cli.code, "CLI list during atomic replacement");
+			assertWithinVocabulary(
+				shared.code,
+				"shared list during atomic replacement",
+			);
+			assert.equal(cli.code, 0, cli.stderr);
+			assert.equal(shared.code, 0, shared.stderr);
+			assert.equal(cli.stdout, "r1\tpending\tno-outcome\n");
+			assert.equal(cli.stderr, "");
+			assert.equal(shared.stderr, "");
+			// The temp file exists, but only the complete old live record is visible.
+			assert.deepEqual(JSON.parse(shared.stdout), {
+				records: [before],
+				warnings: [],
+			});
+
+			await release();
+			const final = JSON.parse(run(dir, "show", "--id", "r1"));
+			assert.equal(final.requestId, "r1");
+			assert.equal(final.state, "dispatched");
+			assert.equal(final.instruction, "i");
+			assert.equal(final.registeredAt, before.registeredAt);
+			assert.equal(typeof final.dispatchedAt, "string");
+			assert.deepEqual(final.reply, null);
+			const after = await runListProcess(dir, { shared: true });
+			assert.equal(after.code, 0, after.stderr);
+			assert.deepEqual(JSON.parse(after.stdout), {
+				records: [final],
+				warnings: [],
+			});
+		},
+	);
+});
+
+// claim: pr-151-review-r1-EXT-3/PR151:R1.F3/r1_f3_archiving
+// claim text: real CLI and shared-list processes ignore temporary and archived entries during re-registration
+// scenario: Scenario: R1.F3: real-process list during archiving ignores temporary and archived entries
+//   Given a real re-registration process has archived the old record and is paused before renaming its temporary replacement
+//   When separate real CLI-list and shared-list processes enumerate before the writer is released
+//   Then both enumeration results stay within the expected success and exit vocabulary
+//   And neither temporary nor archived entries are returned as live records or warned about
+//   And the released writer leaves one complete new live record
+test("R1.F3: real-process list during archiving ignores temporary and archived entries", async () => {
+	const dir = makeDir();
+	run(
+		dir,
+		"register",
+		"--id",
+		"r1",
+		"--requester",
+		"q1",
+		"--worker",
+		"w1",
+		"--instruction",
+		"old",
+	);
+	run(dir, "cancel", "--id", "r1");
+	const before = JSON.parse(run(dir, "show", "--id", "r1"));
+
+	await withRenameGate(
+		dir,
+		"r1",
+		[
+			"register",
+			"--id",
+			"r1",
+			"--requester",
+			"q2",
+			"--worker",
+			"w2",
+			"--instruction",
+			"new",
+		],
+		async (release) => {
+			const names = fs.readdirSync(dir);
+			const archive = names.find((name) =>
+				/^r1\.cancelled\..+\.json$/.test(name),
+			);
+			const temporary = names.find((name) => name.startsWith("r1.json.tmp."));
+			assert.ok(
+				archive,
+				"re-registration did not archive the cancelled record",
+			);
+			assert.ok(temporary, "writer did not stage a temporary replacement");
+			assert.deepEqual(
+				JSON.parse(fs.readFileSync(path.join(dir, archive), "utf8")),
+				before,
+			);
+
+			const [cli, shared] = await Promise.all([
+				runListProcess(dir),
+				runListProcess(dir, { shared: true }),
+			]);
+			assertWithinVocabulary(cli.code, "CLI list during archiving");
+			assertWithinVocabulary(shared.code, "shared list during archiving");
+			assert.equal(cli.code, 0, cli.stderr);
+			assert.equal(shared.code, 0, shared.stderr);
+			assert.equal(cli.stdout, "");
+			assert.equal(cli.stderr, "");
+			assert.equal(shared.stderr, "");
+			// Both the staged temp file and the cancelled archive stay invisible.
+			assert.deepEqual(JSON.parse(shared.stdout), {
+				records: [],
+				warnings: [],
+			});
+
+			await release();
+			const final = JSON.parse(run(dir, "show", "--id", "r1"));
+			assert.equal(final.requestId, "r1");
+			assert.equal(final.requester, "q2");
+			assert.equal(final.worker, "w2");
+			assert.equal(final.instruction, "new");
+			assert.equal(final.state, "pending");
+			assert.deepEqual(final.reply, null);
+			assert.equal(final.delivered, false);
+			assert.ok(Array.isArray(final.deliveryAttempts));
+			const [afterCli, afterShared] = await Promise.all([
+				runListProcess(dir),
+				runListProcess(dir, { shared: true }),
+			]);
+			assert.equal(afterCli.code, 0, afterCli.stderr);
+			assert.equal(afterShared.code, 0, afterShared.stderr);
+			assert.equal(afterCli.stdout, "r1\tpending\tno-outcome\n");
+			assert.equal(afterCli.stderr, "");
+			assert.equal(afterShared.stderr, "");
+			assert.deepEqual(JSON.parse(afterShared.stdout), {
+				records: [final],
+				warnings: [],
+			});
+			assert.ok(
+				fs.readdirSync(dir).includes(archive),
+				"archive should remain inspectable",
+			);
+		},
+	);
+});
+
 test("store persists across CLI invocations (same store, fresh process)", () => {
 	const dir = makeDir();
 	run(
@@ -1770,6 +2048,262 @@ test("list is empty before any registration and filters by pending", () => {
 		"i",
 	);
 	assert.equal(run(dir, "list").split("\n").filter(Boolean).length, 1);
+});
+
+/**
+ * claim: issue-150-SC-1/1/pending-only-shared-list
+ * claim text: pendingOnly returns only live pending records
+ * scenario: Scenario: Pending-only shared list returns only pending live records
+ *   Given a store containing pending and settled records
+ *   When the shared list operation is called with pendingOnly true
+ *   Then only pending live records are returned
+ */
+test("Pending-only shared list returns only pending live records", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "z.json", { requestId: "z", state: "pending", reply: null });
+	writeRecord(dir, "a.json", {
+		requestId: "a",
+		state: "done",
+		reply: { status: "DONE" },
+	});
+	writeRecord(dir, "c.json", {
+		requestId: "c",
+		state: "cancelled",
+		reply: null,
+	});
+
+	const result = await sharedList(dir, { pendingOnly: true });
+	assert.deepEqual(
+		result.records.map((record) => record.requestId),
+		["z"],
+	);
+	assert.deepEqual(result.warnings, []);
+});
+
+/**
+ * claim: issue-150-SC-2/2/sorted-records-and-warnings
+ * claim text: shared enumeration returns sorted live records and structured warnings
+ * scenario: Scenario: Shared list returns sorted live records and warnings
+ *   Given a store containing live records in non-sorted order and a damaged file
+ *   When the shared list operation enumerates without a pending filter
+ *   Then sorted live records are returned
+ *   And the damaged file is reported as a warning
+ */
+/**
+ * claim: issue-150-EXT-2b/2b/damaged-store-file
+ * claim text: a damaged store file is skipped and its warning retained
+ * scenario: Scenario: Damaged store file is skipped with a retained warning
+ *   Given a store containing a damaged file and valid records
+ *   When the shared list operation enumerates
+ *   Then the valid records are returned and the damaged file warning is retained
+ */
+test("Shared list returns sorted live records and warnings", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "z.json", { requestId: "z", state: "pending", reply: null });
+	writeRecord(dir, "a.json", {
+		requestId: "a",
+		state: "done",
+		reply: { status: "DONE" },
+	});
+	fs.writeFileSync(path.join(dir, "bad.json"), "garbage{");
+
+	const result = await sharedList(dir);
+	assert.deepEqual(
+		result.records.map((record) => record.requestId),
+		["a", "z"],
+	);
+	assert.deepEqual(result.warnings, [
+		{ code: "unparseable-store-file", files: ["bad.json"] },
+	]);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_shared_list_skips_fifo
+// claim text: shared enumeration returns a valid record and skips a FIFO with the existing damaged-file warning
+// scenario: Scenario: R1.F2: shared list skips a FIFO record entry with a warning
+//   Given a store containing a valid record and a FIFO named bad.json with no writer
+//   When the shared list operation enumerates the store
+//   Then the valid record is returned within the test bound
+//   And the FIFO is skipped and retained in the damaged-file warning
+test("R1.F2: shared list skips a FIFO record entry with a warning", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "good.json", {
+		requestId: "good",
+		state: "pending",
+		reply: null,
+	});
+	execFileSync("mkfifo", [path.join(dir, "bad.json")]);
+	const moduleUrl = new URL("../lib/list.mjs", import.meta.url).href;
+	const output = execFileSync(
+		process.execPath,
+		[
+			"--input-type=module",
+			"-e",
+			`
+        import { list } from ${JSON.stringify(moduleUrl)};
+        const result = await list(${JSON.stringify(dir)});
+        process.stdout.write(JSON.stringify(result));
+      `,
+		],
+		{ encoding: "utf8", timeout: 2000 },
+	);
+	const result = JSON.parse(output);
+	assert.deepEqual(
+		result.records.map((record) => record.requestId),
+		["good"],
+	);
+	assert.deepEqual(result.warnings, [
+		{ code: "unparseable-store-file", files: ["bad.json"] },
+	]);
+});
+
+/**
+ * claim: issue-150-SC-3/3/cli-output-and-warning-routing
+ * claim text: the CLI preserves tab-separated output and warning routing
+ * scenario: Scenario: CLI preserves list output and warning routing
+ *   Given a store containing valid records and a damaged file
+ *   When mailbox list runs
+ *   Then the existing tab-separated stdout is preserved
+ *   And the existing warning line is written to stderr
+ *   And the exit status is successful
+ */
+test("CLI preserves list output and warning routing", async () => {
+	const dir = makeDir();
+	writeRecord(dir, "z.json", {
+		requestId: "z",
+		state: "done",
+		reply: { status: "DONE" },
+	});
+	writeRecord(dir, "a.json", { requestId: "a", state: "pending", reply: null });
+	fs.writeFileSync(path.join(dir, "bad.json"), "garbage{");
+
+	const { stdout, stderr } = await execFileP(process.execPath, [CLI, "list"], {
+		env: { ...process.env, MAILBOX_DIR: dir },
+		encoding: "utf8",
+	});
+	assert.equal(stdout, "a\tpending\tno-outcome\nz\tdone\thas-outcome\n");
+	assert.equal(
+		stderr,
+		"mailbox: warning: skipping unparseable store file(s): bad.json\n",
+	);
+});
+
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_cli_list_delegates_to_shared_operation
+// claim text: the CLI list adapter renders the structured sentinel record using the resolved directory and pending filter
+// scenario: Scenario: R1.F1: CLI list delegates to the shared operation with resolved configuration
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   When the CLI list adapter runs with pendingOnly true
+//   Then the shared operation receives the resolved store directory and pendingOnly true
+//   And the adapter renders the sentinel record through the existing output adapter
+test("R1.F1: CLI list delegates to the shared operation with resolved configuration", async (t) => {
+	const resolvedDir = path.join(makeDir(), "resolved-store");
+	const sentinel = { requestId: "sentinel-cli", state: "pending", reply: null };
+	const calls = [];
+	const stdout = [];
+	const stderr = [];
+	t.mock.method(console, "log", (...args) => stdout.push(args.join(" ")));
+	t.mock.method(console, "error", (...args) => stderr.push(args.join(" ")));
+
+	await main(["list", "--pending"], {
+		storeDir: () => resolvedDir,
+		list: async (dir, options) => {
+			calls.push({ dir, options });
+			return {
+				records: [sentinel],
+				warnings: [
+					{ code: "unparseable-store-file", files: ["sentinel-cli-bad.json"] },
+				],
+			};
+		},
+	});
+
+	assert.deepEqual(calls, [
+		{ dir: resolvedDir, options: { pendingOnly: true } },
+	]);
+	assert.deepEqual(stdout, ["sentinel-cli\tpending\tno-outcome"]);
+	assert.deepEqual(stderr, [
+		"mailbox: warning: skipping unparseable store file(s): sentinel-cli-bad.json",
+	]);
+});
+
+/**
+ * claim: issue-150-EXT-1/1a/unknown-option-before-store-access
+ * claim text: an unknown list option is usage exit 2 before store access
+ * scenario: Scenario: Unknown list option is rejected before store access
+ *   Given a storeDir that does not exist
+ *   When mailbox list receives an unknown option
+ *   Then usage exit 2 is returned
+ *   And the store directory is not created or accessed
+ */
+test("Unknown list option is rejected before store access", () => {
+	const root = makeDir();
+	const dir = path.join(root, "missing");
+	const marker = path.join(root, "unknown-option-access");
+	let err;
+	try {
+		execFileSync(
+			process.execPath,
+			[
+				"--import",
+				new URL("./access-trap.mjs", import.meta.url).pathname,
+				CLI,
+				"list",
+				"--bogus",
+				"value",
+			],
+			{
+				env: {
+					...process.env,
+					MAILBOX_DIR: dir,
+					MAILBOX_TEST_STORE_DIR: dir,
+					MAILBOX_TEST_ACCESS_MARKER: marker,
+				},
+				encoding: "utf8",
+			},
+		);
+	} catch (error) {
+		err = error;
+	}
+	assert.ok(err, "expected unknown option to fail");
+	assert.equal(err.status, 2);
+	assert.match(err.stderr, /unknown option --bogus for command "list"/);
+	assert.equal(fs.existsSync(dir), false);
+	assert.equal(
+		fs.existsSync(marker),
+		false,
+		`store access marker exists: ${marker}`,
+	);
+});
+
+/**
+ * claim: issue-150-EXT-2a/2a/missing-store-directory
+ * claim text: a missing store directory returns an empty successful result
+ * scenario: Scenario: Missing store directory returns empty success
+ *   Given a storeDir that does not exist
+ *   When the shared list operation is called
+ *   Then an empty successful result is returned
+ */
+test("Missing store directory returns an empty shared result", async () => {
+	const dir = path.join(makeDir(), "missing");
+	assert.deepEqual(await sharedList(dir), { records: [], warnings: [] });
+	assert.equal(fs.existsSync(dir), false);
+});
+
+/**
+ * claim: issue-150-EXT-2c/2c/other-enumeration-failure
+ * claim text: another enumeration failure returns a rejected-class error
+ * scenario: Scenario: Other enumeration failures are rejected class
+ *   Given a storeDir that exists but cannot be enumerated
+ *   When the shared list operation is called
+ *   Then a rejected-class error is returned
+ */
+test("Other enumeration failures are rejected class", async () => {
+	const file = path.join(makeDir(), "not-a-directory");
+	fs.writeFileSync(file, "not a directory");
+	await assert.rejects(sharedList(file), (err) => {
+		assert.equal(err.exit, 3);
+		assert.match(err.message, /cannot read store directory/);
+		return true;
+	});
 });
 
 /**

@@ -11,6 +11,7 @@
 // outcome up at the next delivery probe — no extra signaling needed.
 
 import { resolvePane } from "./identity.mjs";
+import { list } from "./list.mjs";
 import { replyOutcome } from "./reply.mjs";
 import { runMailbox as defaultRunMailbox } from "./request.mjs";
 
@@ -20,7 +21,7 @@ export const STOPPED_REPORT =
 /**
  * Sweep dispatched requests owned by this worker session and settle the ones
  * left without a reply:
- * - `mailbox list` enumerates request ids (read-only).
+ * - the shared list operation enumerates request ids (read-only).
  * - `mailbox show --id` reads each record (read-only).
  * - A record settles only when record.worker === this worker's session
  *   identity AND no reply is persisted. The outcome is submitted through the
@@ -46,6 +47,8 @@ export async function settlePendingOnShutdown({
 	report = STOPPED_REPORT,
 	runMailbox: runMailboxImpl = defaultRunMailbox,
 	resolvePane: resolvePaneImpl = resolvePane,
+	listOperation,
+	listTimeoutMs,
 }) {
 	if (!mailboxDir) return { settled: [] };
 
@@ -56,12 +59,17 @@ export async function settlePendingOnShutdown({
 	}
 	if (!identity) return { settled: [] };
 
-	const listed = await runMailboxImpl({ mailboxDir, args: ["list"] });
-	if (listed.code !== 0) return { settled: [] };
-	const ids = listed.stdout
-		.split("\n")
-		.map((line) => line.split("\t")[0].trim())
-		.filter(Boolean);
+	let listed;
+	try {
+		listed = await list(mailboxDir, {
+			pendingOnly: false,
+			operation: listOperation,
+			timeoutMs: listTimeoutMs,
+		});
+	} catch {
+		return { settled: [] };
+	}
+	const ids = listed.records.map((record) => record.requestId).filter(Boolean);
 
 	const settled = [];
 	const skipped = { cancelled: 0, failed: 0 };

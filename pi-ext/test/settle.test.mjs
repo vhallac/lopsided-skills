@@ -6,11 +6,12 @@
 // result" outcome — never DONE — and the request stays inspectable (EXT-3a).
 
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { probeDeliveries } from "../agent-mailbox/delivery.mjs";
+
 import { bindPane } from "../agent-mailbox/identity.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
@@ -19,6 +20,7 @@ import {
 	settlePendingOnShutdown,
 } from "../agent-mailbox/settle.mjs";
 import { waitForOutcome } from "../agent-mailbox/wait.mjs";
+import { withinExternalGuard } from "./external-guard.mjs";
 
 async function setup() {
 	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-"));
@@ -35,6 +37,142 @@ async function setup() {
 	});
 	return { mailboxDir, requestId };
 }
+
+/**
+ * claim: issue-150-EXT-4/E4a-settle/settle-enumeration-failure-is-fail-open
+ * claim text: an enumeration failure settles nothing without surfacing a new error
+ * scenario: Scenario: Settle preserves fail-open enumeration behavior
+ *   Given a settle sweep receives an enumeration failure
+ *   When the sweep runs
+ *   Then it settles nothing without surfacing a new error
+ */
+test("settle enumeration failure is fail-open", async () => {
+	const root = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-"));
+	const mailboxDir = join(root, "not-a-directory");
+	await writeFile(mailboxDir, "not a directory");
+
+	const result = await settlePendingOnShutdown({
+		mailboxDir,
+		workerIdentity: "sess-worker-b",
+	});
+
+	assert.deepEqual(result, { settled: [] });
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_settle_returns_no_settlements_on_timeout
+// claim text: settle returns no settlements and sends no reply when enumeration exceeds its bound
+// scenario: Scenario: R1.F2: settle returns no settlements when enumeration exceeds its bound
+//   Given a caller-supplied enumeration that never completes
+//   And a short injected enumeration bound with a longer external test guard
+//   When settle enumerates request records
+//   Then settle returns no settlements within the external guard
+//   And no reply command is sent
+test("R1.F2: settle returns no settlements when enumeration exceeds its bound", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-settle-timeout-"),
+	);
+	const commands = [];
+	const result = await withinExternalGuard(
+		settlePendingOnShutdown({
+			mailboxDir,
+			workerIdentity: "sess-worker-b",
+			listOperation: () => new Promise(() => {}),
+			listTimeoutMs: 25,
+			runMailbox: async ({ args }) => {
+				commands.push(args);
+				return { code: 1, stdout: "", stderr: "unexpected" };
+			},
+		}),
+		"settle enumeration",
+	);
+
+	assert.deepEqual(result, { settled: [] });
+	assert.deepEqual(commands, []);
+});
+
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_settle_delegates_to_shared_list
+// claim text: settle consumes the sentinel structured record through the caller-supplied shared operation without a list subprocess
+// scenario: Scenario: R1.F1: settle delegates enumeration to the shared list operation
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   And the mailbox runner records every command
+//   When settle enumerates request records
+//   Then settle consumes the sentinel structured record
+//   And the shared operation receives the resolved directory and pendingOnly false
+//   And the runner log contains no list command
+test("R1.F1: settle delegates enumeration to the shared list operation", async () => {
+	const mailboxDir = await mkdtemp(join(tmpdir(), "agent-mailbox-settle-f1-"));
+	const requestId = "sentinel-settle";
+	const listCalls = [];
+	const commands = [];
+	const record = {
+		requestId,
+		requester: "sess-requester-a",
+		worker: "sess-worker-b",
+		state: "dispatched",
+		reply: null,
+		delivered: false,
+	};
+
+	const result = await settlePendingOnShutdown({
+		mailboxDir,
+		workerIdentity: "sess-worker-b",
+		listOperation: async (dir, options) => {
+			listCalls.push({ dir, options });
+			return { records: [record], warnings: [] };
+		},
+		runMailbox: async ({ args }) => {
+			commands.push(args);
+			if (args[0] === "list") throw new Error("list subprocess is forbidden");
+			if (args[0] === "show") {
+				return { code: 0, stdout: JSON.stringify(record), stderr: "" };
+			}
+			if (args[0] === "reply") {
+				return { code: 0, stdout: "reply recorded", stderr: "" };
+			}
+			throw new Error(`unexpected mailbox command: ${args.join(" ")}`);
+		},
+	});
+
+	assert.deepEqual(listCalls, [
+		{ dir: mailboxDir, options: { pendingOnly: false } },
+	]);
+	assert.deepEqual(result, {
+		settled: [requestId],
+		skipped: { cancelled: 0, failed: 0 },
+	});
+	assert.ok(commands.some((args) => args[0] === "show"));
+	assert.ok(commands.some((args) => args[0] === "reply"));
+	assert.equal(
+		commands.some((args) => args[0] === "list"),
+		false,
+	);
+});
+
+/**
+ * claim: issue-150-EXT-2b/E2b-settle/settle-damaged-file-warning-is-not-surfaced
+ * claim text: a successful settle enumeration ignores damaged-file warnings
+ * scenario: Scenario: Settle success path does not surface damaged-file warnings
+ *   Given a successful settle list result contains damaged-file warnings
+ *   When the sweep completes
+ *   Then the warnings are not surfaced as tool errors or success-path output
+ */
+test("settle does not surface damaged-file warnings", async (t) => {
+	const { mailboxDir, requestId } = await setup();
+	await writeFile(join(mailboxDir, "bad.json"), "garbage{");
+	const output = [];
+	t.mock.method(console, "error", (...args) => output.push(args.join(" ")));
+	t.mock.method(console, "warn", (...args) => output.push(args.join(" ")));
+
+	const result = await settlePendingOnShutdown({
+		mailboxDir,
+		workerPane: "worker-b",
+	});
+
+	assert.deepEqual(result.settled, [requestId]);
+	assert.deepEqual(result.skipped, { cancelled: 0, failed: 0 });
+	assert.deepEqual(Object.keys(result), ["settled", "skipped"]);
+	assert.deepEqual(output, []);
+});
 
 /**
  * Claim block (unit-006):

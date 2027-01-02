@@ -7,6 +7,7 @@
 // pending — the request itself is never cancelled.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ import {
 } from "../agent-mailbox/recovery.mjs";
 import { replyOutcome } from "../agent-mailbox/reply.mjs";
 import { dispatchRequest, runMailbox } from "../agent-mailbox/request.mjs";
+import { withinExternalGuard } from "./external-guard.mjs";
 
 function fakePi() {
 	const registered = [];
@@ -381,6 +383,14 @@ test("agent_cancel with no blocked wait is a clean no-op", async () => {
 	assert.equal(result.details.cancelled, false);
 });
 
+/**
+ * claim: issue-150-EXT-4/E4a-recovery/agent-list-enumeration-error-is-surfaced
+ * claim text: recovery preserves surfaced enumeration errors
+ * scenario: Scenario: Recovery preserves surfaced enumeration failure behavior
+ *   Given agent_list receives an enumeration failure
+ *   When the recovery operation runs
+ *   Then its existing surfaced tool-error behavior is preserved
+ */
 test("agent_list surfaces mailbox failures as tool errors", async () => {
 	// The extension now defaults to the CLI store, so force a store failure
 	// with a path whose parent is a regular file (ENOTDIR).
@@ -393,4 +403,171 @@ test("agent_list surfaces mailbox failures as tool errors", async () => {
 	);
 	const result = await tool.execute("call-1", {});
 	assert.equal(result.details.error, true);
+	assert.match(result.details.reason, /cannot read store directory/);
+	assert.match(result.details.reason, /ENOTDIR/);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_agent_list_skips_fifo
+// claim text: a public agent_list call returns valid records without hanging on a FIFO and does not surface the warning
+// scenario: Scenario: R1.F2: agent_list skips a FIFO record entry without hanging
+//   Given a public agent_list tool whose store contains a valid record and an unopened FIFO named bad.json
+//   When the tool enumerates with a short injected bound and a longer external guard
+//   Then the valid record is returned within the external guard
+//   And the successful tool result does not surface the damaged-file warning
+test("R1.F2: agent_list skips a FIFO record entry without hanging", async () => {
+	const { mailboxDir, requestId } = await setup();
+	execFileSync("mkfifo", [join(mailboxDir, "bad.json")]);
+	const moduleUrl = new URL("../agent-mailbox/index.mjs", import.meta.url).href;
+	const script = `
+    import { createTools } from ${JSON.stringify(moduleUrl)};
+    const tool = createTools({
+      mailboxDir: ${JSON.stringify(mailboxDir)},
+      listTimeoutMs: 100,
+    }).find((tool) => tool.name === "agent_list");
+    const result = await tool.execute("call-1", {});
+    process.stdout.write(JSON.stringify(result));
+  `;
+	const output = execFileSync(
+		process.execPath,
+		["--input-type=module", "-e", script],
+		{
+			encoding: "utf8",
+			timeout: 2000,
+		},
+	);
+	const result = JSON.parse(output);
+
+	assert.equal(result.details.error, undefined);
+	assert.deepEqual(
+		result.details.records.map((record) => record.requestId),
+		[requestId],
+	);
+	assert.equal(result.content[0].text.includes("bad.json"), false);
+});
+
+// claim: pr-151-review-r1-EXT-1/PR151:R1.F2/r1_f2_agent_list_surfaces_enumeration_timeout
+// claim text: a public agent_list call returns its surfaced-error result when enumeration exceeds the caller bound
+// scenario: Scenario: R1.F2: agent_list surfaces an enumeration timeout within the caller bound
+//   Given a public agent_list tool with a caller-supplied enumeration that never completes
+//   And a short injected enumeration bound with a longer external test guard
+//   When the tool enumerates request records
+//   Then the tool returns its surfaced-error result within the external guard
+//   And the error identifies the enumeration timeout
+test("R1.F2: agent_list surfaces an enumeration timeout within the caller bound", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-recovery-timeout-"),
+	);
+	const tool = toolByName(
+		createTools({
+			mailboxDir,
+			listOperation: () => new Promise(() => {}),
+			listTimeoutMs: 25,
+		}),
+		"agent_list",
+	);
+	const result = await withinExternalGuard(
+		tool.execute("call-1", {}),
+		"agent_list enumeration",
+	);
+
+	assert.equal(result.details.error, true);
+	assert.match(result.details.reason, /enumeration timed out/);
+});
+
+// claim: pr-151-review-r1-SC-1/PR151:R1.F1/r1_f1_agent_list_delegates_with_resolved_configuration
+// claim text: public agent_list returns the sentinel record using the resolved directory and caller-supplied pending filter without a list subprocess
+// scenario: Scenario: R1.F1: agent_list delegates enumeration with resolved directory and pendingOnly
+//   Given a caller-supplied shared operation returns a structured sentinel record
+//   And the mailbox runner records every command
+//   When the public agent_list tool runs with pendingOnly true
+//   Then the tool returns the sentinel structured record
+//   And the shared operation receives the resolved directory and pendingOnly true
+//   And the runner log contains no list command
+test("R1.F1: agent_list delegates enumeration with resolved directory and pendingOnly", async () => {
+	const mailboxDir = await mkdtemp(
+		join(tmpdir(), "agent-mailbox-recovery-f1-"),
+	);
+	const requestId = "sentinel-agent-list";
+	const listCalls = [];
+	const commands = [];
+	const record = {
+		requestId,
+		state: "pending",
+		reply: null,
+		delivered: false,
+		paused: false,
+		requester: "sess-requester-a",
+		worker: "sess-worker-b",
+	};
+	const tool = toolByName(
+		createTools({
+			mailboxDir,
+			listOperation: async (dir, options) => {
+				listCalls.push({ dir, options });
+				return { records: [record], warnings: [] };
+			},
+			runMailbox: async ({ args }) => {
+				commands.push(args);
+				if (args[0] === "list") throw new Error("list subprocess is forbidden");
+				if (args[0] === "show") {
+					return { code: 0, stdout: JSON.stringify(record), stderr: "" };
+				}
+				throw new Error(`unexpected mailbox command: ${args.join(" ")}`);
+			},
+		}),
+		"agent_list",
+	);
+
+	const result = await tool.execute("call-r1-f1", { pendingOnly: true });
+
+	assert.deepEqual(listCalls, [
+		{ dir: mailboxDir, options: { pendingOnly: true } },
+	]);
+	assert.equal(result.details.error, undefined);
+	assert.deepEqual(result.details.records, [
+		{
+			requestId,
+			state: "pending",
+			hasReply: false,
+			delivered: false,
+			paused: false,
+			requester: "sess-requester-a",
+			worker: "sess-worker-b",
+			replyStatus: null,
+		},
+	]);
+	assert.match(result.content[0].text, new RegExp(requestId));
+	assert.ok(commands.some((args) => args[0] === "show"));
+	assert.equal(
+		commands.some((args) => args[0] === "list"),
+		false,
+	);
+});
+
+/**
+ * claim: issue-150-EXT-2b/E2b-recovery/agent-list-damaged-file-warning-is-not-surfaced
+ * claim text: a successful recovery enumeration ignores damaged-file warnings
+ * scenario: Scenario: Recovery success path does not surface damaged-file warnings
+ *   Given a successful recovery list result contains damaged-file warnings
+ *   When agent_list completes
+ *   Then the warnings are not surfaced as tool errors or success-path output
+ */
+test("recovery does not surface damaged-file warnings", async (t) => {
+	const { mailboxDir, requestId } = await setup();
+	await writeFile(join(mailboxDir, "bad.json"), "garbage{");
+	const output = [];
+	t.mock.method(console, "error", (...args) => output.push(args.join(" ")));
+	t.mock.method(console, "warn", (...args) => output.push(args.join(" ")));
+
+	const pi = fakePi();
+	agentMailboxExtension(pi, { mailboxDir });
+	const tool = toolByName(pi.registered, "agent_list");
+	const result = await tool.execute("call-1", { pendingOnly: true });
+
+	assert.equal(result.details.error, undefined);
+	assert.deepEqual(Object.keys(result.details), ["tool", "records"]);
+	assert.equal(result.details.records.length, 1);
+	assert.equal(result.details.records[0].requestId, requestId);
+	assert.equal(result.content[0].text.includes("bad.json"), false);
+	assert.deepEqual(output, []);
 });
